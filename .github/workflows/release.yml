@@ -1,0 +1,265 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v[0-9]+.[0-9]+.[0-9]+*'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Version override (leave blank to read <VersionPrefix> from Directory.Build.props)'
+        required: false
+        default: ''
+      draft:
+        description: 'Publish GitHub Release as draft'
+        type: boolean
+        required: false
+        default: true
+
+permissions:
+  contents: write
+  actions: read
+
+jobs:
+  build:
+    name: Build & Package Unsigned MSI
+    runs-on: windows-latest
+    outputs:
+      version: ${{ steps.meta.outputs.version }}
+      tag: ${{ steps.meta.outputs.tag }}
+      msi-name: ${{ steps.meta.outputs.msi_name }}
+      artifact-id: ${{ steps.upload-unsigned-msi.outputs.artifact-id }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Setup .NET 10 SDK
+        uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Resolve and validate release version
+        id: meta
+        shell: pwsh
+        run: |
+          [xml]$propsXml = Get-Content ".\Directory.Build.props" -Raw
+          $propsVersion = $propsXml.Project.PropertyGroup.VersionPrefix
+          if ([string]::IsNullOrWhiteSpace($propsVersion)) {
+            throw "Could not read <VersionPrefix> from Directory.Build.props."
+          }
+
+          if ("${{ github.event_name }}" -eq "push" -and "${{ github.ref_type }}" -eq "tag") {
+            $tag = "${{ github.ref_name }}"
+            $tagVersion = $tag.TrimStart('v')
+            if ($tagVersion -ne $propsVersion) {
+              throw "Tag version '$tagVersion' does not match Directory.Build.props <VersionPrefix> '$propsVersion'. Update Directory.Build.props before tagging."
+            }
+            $version = $tagVersion
+          }
+          else {
+            $override = "${{ inputs.version }}".Trim()
+            $version = if ($override) { $override.TrimStart('v') } else { $propsVersion }
+            $tag = "v$version"
+          }
+
+          $msiName = "MarinRGB-$version-x64.msi"
+          "version=$version" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          "tag=$tag" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          "msi_name=$msiName" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          Write-Host "Release version: $version (tag: $tag, asset: $msiName)"
+
+      - name: Run unit tests (Release)
+        shell: pwsh
+        run: dotnet test MarinRGB.sln -c Release --nologo --verbosity normal
+
+      - name: Build WiX MSI installer
+        shell: pwsh
+        run: .\scripts\build-msi.ps1 -Version "${{ steps.meta.outputs.version }}"
+
+      # Uploaded uncompressed (archive: false) so SignPath receives the raw .msi matching
+      # .signpath/artifact-configuration.xml (<msi-file> root element) with GitHub provenance.
+      - name: Upload unsigned MSI artifact for SignPath
+        id: upload-unsigned-msi
+        uses: actions/upload-artifact@v7
+        with:
+          name: ${{ steps.meta.outputs.msi_name }}
+          path: dist/${{ steps.meta.outputs.msi_name }}
+          archive: false
+          if-no-files-found: error
+          retention-days: 14
+
+  sign-and-release:
+    name: Sign via SignPath Foundation & Publish Release
+    needs: build
+    if: ${{ vars.SIGNPATH_ENABLED == 'true' }}
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Submit MSI to SignPath Foundation
+        uses: signpath/github-action-submit-signing-request@v3
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ secrets.SIGNPATH_ORGANIZATION_ID || vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG || 'marinrgb' }}
+          signing-policy-slug: ${{ vars.SIGNPATH_SIGNING_POLICY_SLUG || 'release-signing' }}
+          artifact-configuration-slug: ${{ vars.SIGNPATH_ARTIFACT_CONFIG_SLUG }}
+          github-artifact-id: ${{ needs.build.outputs.artifact-id }}
+          wait-for-completion: true
+          output-artifact-directory: './signed-release'
+
+      - name: Verify Authenticode signature & generate SHA-256 checksum
+        shell: pwsh
+        run: |
+          $expectedName = "${{ needs.build.outputs.msi-name }}"
+          $signedFile = Get-ChildItem -Path ".\signed-release" -Filter "*.msi" -Recurse | Select-Object -First 1
+          if (-not $signedFile) {
+            throw "SignPath completed but no signed .msi file was found in ./signed-release."
+          }
+
+          $signedDir = (Resolve-Path -LiteralPath ".\signed-release").Path
+          $targetPath = Join-Path $signedDir $expectedName
+          if ($signedFile.FullName -ne $targetPath) {
+            Move-Item -Path $signedFile.FullName -Destination $targetPath -Force
+          }
+
+          # Compute post-signing SHA-256 checksum
+          $hash = (Get-FileHash -Path $targetPath -Algorithm SHA256).Hash.ToLowerInvariant()
+          Set-Content -Path ".\signed-release\SHA256SUMS.txt" -Value "$hash  $expectedName" -Encoding Ascii
+
+          # Unpack MSI via administrative extract and enforce trusted Authenticode signatures
+          # on BOTH the outer MSI and every inner first-party MarinRGB .exe/.dll binary
+          $unpackDir = Join-Path $env:RUNNER_TEMP "marinrgb-msi-verify"
+          if (Test-Path $unpackDir) { Remove-Item $unpackDir -Recurse -Force }
+          New-Item -ItemType Directory -Force -Path $unpackDir | Out-Null
+          $p = Start-Process -FilePath "msiexec.exe" -ArgumentList @("/a", "`"$targetPath`"", "/qn", "TARGETDIR=`"$unpackDir`"") -Wait -PassThru
+          if ($p.ExitCode -ne 0) {
+            throw "msiexec /a unpack failed with exit code $($p.ExitCode)"
+          }
+          $extractedAppDir = (Get-ChildItem -Path $unpackDir -Filter "MarinRGB.App.exe" -Recurse | Select-Object -First 1).DirectoryName
+          if (-not $extractedAppDir) {
+            throw "Could not locate MarinRGB.App.exe inside extracted MSI."
+          }
+
+          .\scripts\verify-release.ps1 -MsiPath $targetPath -StageDir $extractedAppDir -RequireTrusted
+
+      - name: Publish signed GitHub Release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $tag = "${{ needs.build.outputs.tag }}"
+          $version = "${{ needs.build.outputs.version }}"
+          $msiName = "${{ needs.build.outputs.msi-name }}"
+          $msiPath = ".\signed-release\$msiName"
+          $sumsPath = ".\signed-release\SHA256SUMS.txt"
+          $isDraft = ("${{ github.event_name }}" -eq "workflow_dispatch" -and "${{ inputs.draft }}" -eq "true")
+
+          $notes = @"
+          ## MarinRGB v$version
+
+          ### Downloads
+          - **$msiName** — 64-bit Windows 10/11 installer (self-contained .NET 10, includes MarinRGB app and background Windows Service)
+          - **SHA256SUMS.txt** — SHA-256 checksum for integrity verification
+
+          ### Code Signing
+          Free code signing provided by [SignPath.io](https://signpath.io/), certificate by [SignPath Foundation](https://signpath.org/).
+
+          Verify the installer before running:
+          ``````powershell
+          Get-FileHash .\$msiName -Algorithm SHA256
+          Get-AuthenticodeSignature .\$msiName | Format-List Status, SignerCertificate, TimeStamperCertificate
+          ``````
+          "@
+
+          $notesFile = ".\signed-release\release-notes.md"
+          Set-Content -Path $notesFile -Value $notes -Encoding utf8
+
+          $prevEap = $ErrorActionPreference
+          $ErrorActionPreference = 'Continue'
+          gh release view $tag *> $null
+          $releaseExists = ($LASTEXITCODE -eq 0)
+          $ErrorActionPreference = $prevEap
+
+          if ($releaseExists) {
+            gh release upload $tag $msiPath $sumsPath --clobber
+            if ($LASTEXITCODE -ne 0) { throw "gh release upload failed with exit code $LASTEXITCODE" }
+            gh release edit $tag --notes-file $notesFile
+            if ($LASTEXITCODE -ne 0) { throw "gh release edit failed with exit code $LASTEXITCODE" }
+          }
+          else {
+            $argsList = @("release", "create", $tag, $msiPath, $sumsPath, "--title", "MarinRGB v$version", "--notes-file", $notesFile, "--target", "${{ github.sha }}")
+            if ($isDraft) { $argsList += "--draft" }
+            & gh @argsList
+            if ($LASTEXITCODE -ne 0) { throw "gh release create failed with exit code $LASTEXITCODE" }
+          }
+
+  draft-unsigned-release:
+    name: Create Unsigned Draft Release (Pre-SignPath Testing)
+    needs: build
+    if: ${{ vars.SIGNPATH_ENABLED != 'true' }}
+    runs-on: windows-latest
+
+    steps:
+      - name: Download unsigned MSI artifact
+        uses: actions/download-artifact@v8
+        with:
+          name: ${{ needs.build.outputs.msi-name }}
+          path: ./unsigned-release
+
+      - name: Generate SHA-256 checksum
+        shell: pwsh
+        run: |
+          $msiName = "${{ needs.build.outputs.msi-name }}"
+          $msiPath = ".\unsigned-release\$msiName"
+          if (-not (Test-Path $msiPath)) {
+            throw "Expected unsigned MSI not found at $msiPath"
+          }
+          $hash = (Get-FileHash -Path $msiPath -Algorithm SHA256).Hash.ToLowerInvariant()
+          Set-Content -Path ".\unsigned-release\SHA256SUMS.txt" -Value "$hash  $msiName" -Encoding Ascii
+
+      - name: Create unsigned draft GitHub Release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $tag = "${{ needs.build.outputs.tag }}"
+          $version = "${{ needs.build.outputs.version }}"
+          $msiName = "${{ needs.build.outputs.msi-name }}"
+          $msiPath = ".\unsigned-release\$msiName"
+          $sumsPath = ".\unsigned-release\SHA256SUMS.txt"
+
+          $notes = @"
+          ## MarinRGB v$version (Unsigned Draft)
+
+          > **Note:** SignPath signing is not yet enabled (`vars.SIGNPATH_ENABLED != 'true'`).
+          > This draft release contains an **unsigned** installer strictly for private pipeline verification.
+          > Once the repository is public and SignPath Foundation credentials are configured, set repository variable `SIGNPATH_ENABLED=true` to automatically sign and publish official releases.
+          "@
+
+          $notesFile = ".\unsigned-release\release-notes.md"
+          Set-Content -Path $notesFile -Value $notes -Encoding utf8
+
+          $prevEap = $ErrorActionPreference
+          $ErrorActionPreference = 'Continue'
+          gh release view $tag *> $null
+          $releaseExists = ($LASTEXITCODE -eq 0)
+          $ErrorActionPreference = $prevEap
+
+          if ($releaseExists) {
+            gh release upload $tag $msiPath $sumsPath --clobber
+            if ($LASTEXITCODE -ne 0) { throw "gh release upload failed with exit code $LASTEXITCODE" }
+            gh release edit $tag --notes-file $notesFile
+            if ($LASTEXITCODE -ne 0) { throw "gh release edit failed with exit code $LASTEXITCODE" }
+          }
+          else {
+            gh release create $tag $msiPath $sumsPath `
+              --title "MarinRGB v$version (Unsigned Draft)" `
+              --notes-file $notesFile `
+              --target "${{ github.sha }}" `
+              --draft
+            if ($LASTEXITCODE -ne 0) { throw "gh release create failed with exit code $LASTEXITCODE" }
+          }

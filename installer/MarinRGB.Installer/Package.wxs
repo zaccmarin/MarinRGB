@@ -1,0 +1,474 @@
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs"
+     xmlns:util="http://wixtoolset.org/schemas/v4/wxs/util"
+     xmlns:ui="http://wixtoolset.org/schemas/v4/wxs/ui">
+
+  <Package Name="MarinRGB"
+           Manufacturer="Zaccaria Marin"
+           Version="$(var.ProductVersion)"
+           UpgradeCode="B7E4D912-3A5F-4E91-9C28-5F8A41C6D302"
+           Scope="perMachine">
+
+    <!-- Allow same-version rebuilds to upgrade cleanly (no duplicate ARP entries); block older installers in /qn mode -->
+    <MajorUpgrade AllowSameVersionUpgrades="yes"
+                  DowngradeErrorMessage="A newer version of MarinRGB is already installed on this computer. Uninstall the newer version from Windows Settings -> Apps first if you want to roll back to v$(var.ProductVersion)." />
+
+    <!-- Guard against unsupported OS / 32-bit Windows -->
+    <Launch Condition="VersionNT64 &gt;= 603" Message="MarinRGB requires 64-bit Windows 10 or Windows 11." />
+
+    <MediaTemplate EmbedCab="yes" CompressionLevel="high" />
+
+    <!-- Locale-independent well-known Windows account SIDs for non-English Windows support -->
+    <util:QueryWindowsWellKnownSIDs />
+
+    <!-- Add/Remove Programs (Apps & Features) metadata -->
+    <Icon Id="MarinRgbIcon" SourceFile="..\..\src\MarinRGB.App\Assets\MarinRGB.ico" />
+    <Property Id="ARPPRODUCTICON" Value="MarinRgbIcon" />
+    <Property Id="ARPURLINFOABOUT" Value="https://github.com/zaccmarin/MarinRGB" />
+    <Property Id="ARPHELPLINK" Value="https://github.com/zaccmarin/MarinRGB/issues" />
+    <Property Id="ARPCOMMENTS" Value="Modular native RGB lighting, PWM fan curve, and hardware telemetry suite." />
+
+    <!-- Wizard branding bitmaps -->
+    <WixVariable Id="WixUIBannerBmp" Value="Assets\Banner.bmp" />
+    <WixVariable Id="WixUIDialogBmp" Value="Assets\Dialog.bmp" />
+
+    <!-- Public installer properties (Remember Property Pattern: capture CLI overrides before AppSearch, restore saved options once via Sequence="first") -->
+    <Property Id="WIXUI_INSTALLDIR" Value="INSTALLFOLDER" />
+    <Property Id="INSTALL_PAWNIO" Secure="yes" />
+    <Property Id="ENABLE_HIGH_PRIORITY" Secure="yes" />
+    <Property Id="CREATE_DESKTOP_SHORTCUT" Secure="yes" />
+    <Property Id="CLI_INSTALL_PAWNIO" Secure="yes" />
+    <Property Id="CLI_ENABLE_HIGH_PRIORITY" Secure="yes" />
+    <Property Id="CLI_CREATE_DESKTOP_SHORTCUT" Secure="yes" />
+    <Property Id="PURGE_USER_DATA" Secure="yes" />
+    <Property Id="UPGRADE_CUSTOMIZE" Secure="yes" />
+    <Property Id="WIXUI_EXITDIALOGOPTIONALCHECKBOXTEXT" Value="Launch MarinRGB" />
+    <Property Id="WIXUI_EXITDIALOGOPTIONALCHECKBOX" Value="1" />
+
+    <!-- Capture explicit CLI arguments before AppSearch so silent /qn overrides are preserved -->
+    <SetProperty Id="CLI_INSTALL_PAWNIO" Value="[INSTALL_PAWNIO]" Before="AppSearch" Sequence="first" Condition="INSTALL_PAWNIO" />
+    <SetProperty Id="CLI_ENABLE_HIGH_PRIORITY" Value="[ENABLE_HIGH_PRIORITY]" Before="AppSearch" Sequence="first" Condition="ENABLE_HIGH_PRIORITY" />
+    <SetProperty Id="CLI_CREATE_DESKTOP_SHORTCUT" Value="[CREATE_DESKTOP_SHORTCUT]" Before="AppSearch" Sequence="first" Condition="CREATE_DESKTOP_SHORTCUT" />
+
+    <!-- Remember Property Pattern: read existing installed version, install dir, and saved options -->
+    <Property Id="INSTALLED_VERSION" Secure="yes">
+      <RegistrySearch Id="FindInstalledVersion" Root="HKLM" Key="Software\MarinRGB" Name="Version" Type="raw" />
+    </Property>
+    <Property Id="INSTALLED_DIR" Secure="yes">
+      <RegistrySearch Id="FindInstalledDir" Root="HKLM" Key="Software\MarinRGB" Name="InstallDir" Type="raw" />
+    </Property>
+    <Property Id="SAVED_HIGH_PRIORITY" Secure="yes">
+      <RegistrySearch Id="FindSavedHighPriority" Root="HKLM" Key="Software\MarinRGB" Name="EnableHighPriority" Type="raw" />
+    </Property>
+    <Property Id="SAVED_DESKTOP_SHORTCUT" Secure="yes">
+      <RegistrySearch Id="FindSavedDesktopShortcut" Root="HKLM" Key="Software\MarinRGB" Name="CreateDesktopShortcut" Type="raw" />
+    </Property>
+    <Property Id="SAVED_INSTALL_PAWNIO" Secure="yes">
+      <RegistrySearch Id="FindSavedInstallPawnIo" Root="HKLM" Key="Software\MarinRGB" Name="InstallPawnIo" Type="raw" />
+    </Property>
+
+    <!-- Sequence="first" ensures UI edits in SetupOptionsDlg / BrowseDlg are NEVER clobbered when InstallExecuteSequence runs -->
+    <SetDirectory Id="INSTALLFOLDER" Value="[INSTALLED_DIR]" Sequence="first" Condition="INSTALLED_DIR" />
+
+    <!-- Restore remembered options on Upgrade/Maintenance when not overridden on CLI -->
+    <SetProperty Id="ENABLE_HIGH_PRIORITY" Action="RestoreEnableHighPriority" Value="[SAVED_HIGH_PRIORITY]" After="AppSearch" Sequence="first"
+                 Condition="NOT CLI_ENABLE_HIGH_PRIORITY AND INSTALLED_VERSION AND (WIX_UPGRADE_DETECTED OR Installed)" />
+    <SetProperty Id="CREATE_DESKTOP_SHORTCUT" Action="RestoreCreateDesktopShortcut" Value="[SAVED_DESKTOP_SHORTCUT]" After="AppSearch" Sequence="first"
+                 Condition="NOT CLI_CREATE_DESKTOP_SHORTCUT AND INSTALLED_VERSION AND (WIX_UPGRADE_DETECTED OR Installed)" />
+    <SetProperty Id="INSTALL_PAWNIO" Action="RestoreInstallPawnIo" Value="[SAVED_INSTALL_PAWNIO]" After="AppSearch" Sequence="first"
+                 Condition="NOT CLI_INSTALL_PAWNIO AND INSTALLED_VERSION AND (WIX_UPGRADE_DETECTED OR Installed)" />
+
+    <!-- Default options to ON (1) for fresh installs when not specified on CLI -->
+    <SetProperty Id="ENABLE_HIGH_PRIORITY" Action="DefaultEnableHighPriority" Value="1" After="AppSearch" Sequence="first"
+                 Condition="NOT CLI_ENABLE_HIGH_PRIORITY AND NOT INSTALLED_VERSION" />
+    <SetProperty Id="CREATE_DESKTOP_SHORTCUT" Action="DefaultCreateDesktopShortcut" Value="1" After="AppSearch" Sequence="first"
+                 Condition="NOT CLI_CREATE_DESKTOP_SHORTCUT AND NOT INSTALLED_VERSION" />
+    <SetProperty Id="INSTALL_PAWNIO" Action="DefaultInstallPawnIo" Value="1" After="AppSearch" Sequence="first"
+                 Condition="NOT CLI_INSTALL_PAWNIO AND NOT INSTALLED_VERSION" />
+
+    <!-- Fallback close action (runs at WiX default position before InstallValidate) if CloseRunningApp did not already exit -->
+    <util:CloseApplication Id="CloseMarinRgbApp"
+                           Target="MarinRGB.App.exe"
+                           CloseMessage="no"
+                           EndSessionMessage="yes"
+                           TerminateProcess="1"
+                           RebootPrompt="no" />
+
+    <StandardDirectory Id="ProgramFiles64Folder">
+      <Directory Id="INSTALLFOLDER" Name="MarinRGB" />
+    </StandardDirectory>
+
+    <StandardDirectory Id="CommonAppDataFolder">
+      <Directory Id="SHAREDDATAFOLDER" Name="MarinRGB" />
+    </StandardDirectory>
+
+    <StandardDirectory Id="ProgramMenuFolder">
+      <Directory Id="ApplicationProgramsFolder" Name="MarinRGB" />
+    </StandardDirectory>
+
+    <StandardDirectory Id="DesktopFolder" />
+
+    <Feature Id="MainFeature" Title="MarinRGB Suite" Level="1">
+      <ComponentRef Id="AppExecutableComponent" />
+      <ComponentRef Id="ServiceExecutableComponent" />
+      <ComponentRef Id="SharedDataFolderComponent" />
+      <ComponentRef Id="StartMenuShortcutComponent" />
+      <ComponentRef Id="DesktopShortcutComponent" />
+      <ComponentGroupRef Id="HarvestedPayloadFiles" />
+    </Feature>
+
+    <!-- Primary GUI executable -->
+    <Component Id="AppExecutableComponent" Directory="INSTALLFOLDER" Guid="8E51B7F0-1A0C-4A28-88E2-2C9E1B5D4A01">
+      <File Id="MarinRGBAppExe" Source="$(var.StageDir)\MarinRGB.App.exe" KeyPath="yes" />
+    </Component>
+
+    <!-- Windows Service executable registered in services.msc as MarinRGBService with crash recovery -->
+    <Component Id="ServiceExecutableComponent" Directory="INSTALLFOLDER" Guid="8E51B7F0-1A0C-4A28-88E2-2C9E1B5D4A02">
+      <File Id="MarinRGBServiceExe" Source="$(var.StageDir)\MarinRGB.Service.exe" KeyPath="yes" />
+      <ServiceInstall Id="MarinRGBServiceInstall"
+                      Type="ownProcess"
+                      Name="MarinRGBService"
+                      DisplayName="MarinRGB Hardware Service"
+                      Description="Applies MarinRGB RGB lighting profiles and PWM fan curves at system boot and while the UI is closed."
+                      Start="auto"
+                      Account="LocalSystem"
+                      ErrorControl="normal"
+                      Vital="no">
+        <util:ServiceConfig FirstFailureActionType="restart"
+                            SecondFailureActionType="restart"
+                            ThirdFailureActionType="none"
+                            RestartServiceDelayInSeconds="5"
+                            ResetPeriodInDays="1" />
+      </ServiceInstall>
+      <ServiceControl Id="MarinRGBServiceControl"
+                      Name="MarinRGBService"
+                      Start="install"
+                      Stop="both"
+                      Remove="uninstall"
+                      Wait="yes" />
+    </Component>
+
+    <!-- Shared %ProgramData%\MarinRGB directory (least-privilege locale-safe Users ACL) + remembered metadata -->
+    <Component Id="SharedDataFolderComponent" Directory="SHAREDDATAFOLDER" Guid="8E51B7F0-1A0C-4A28-88E2-2C9E1B5D4A03">
+      <CreateFolder>
+        <util:PermissionEx User="[WIX_ACCOUNT_USERS]"
+                           GenericRead="yes"
+                           GenericWrite="yes"
+                           GenericExecute="yes"
+                           Delete="yes"
+                           DeleteChild="yes" />
+      </CreateFolder>
+      <RemoveFolder Id="RemoveSharedDataFolder" On="uninstall" />
+      <RegistryKey Root="HKLM" Key="Software\MarinRGB">
+        <RegistryValue Name="SharedDataReady" Type="integer" Value="1" KeyPath="yes" />
+        <RegistryValue Name="Version" Type="string" Value="[ProductVersion]" />
+        <RegistryValue Name="InstallDir" Type="string" Value="[INSTALLFOLDER]" />
+        <RegistryValue Name="EnableHighPriority" Type="string" Value="[ENABLE_HIGH_PRIORITY]" />
+        <RegistryValue Name="CreateDesktopShortcut" Type="string" Value="[CREATE_DESKTOP_SHORTCUT]" />
+        <RegistryValue Name="InstallPawnIo" Type="string" Value="[INSTALL_PAWNIO]" />
+      </RegistryKey>
+    </Component>
+
+    <!-- Start Menu Shortcut (HKCU KeyPath required by MSI ICE38/ICE43/ICE57 for non-advertised shortcuts) -->
+    <Component Id="StartMenuShortcutComponent" Directory="ApplicationProgramsFolder" Guid="8E51B7F0-1A0C-4A28-88E2-2C9E1B5D4A04">
+      <Shortcut Id="StartMenuShortcut"
+                Name="MarinRGB"
+                Description="MarinRGB Lighting, Cooling &amp; Telemetry"
+                Target="[INSTALLFOLDER]MarinRGB.App.exe"
+                WorkingDirectory="INSTALLFOLDER"
+                Icon="MarinRgbIcon" />
+      <RemoveFolder Id="CleanProgramsFolder" On="uninstall" />
+      <RegistryValue Root="HKCU" Key="Software\MarinRGB" Name="StartMenuShortcutInstalled" Type="integer" Value="1" KeyPath="yes" />
+    </Component>
+
+    <!-- Optional Desktop Shortcut (Transitive="yes" so opt-out removes it on Upgrade/Repair; HKCU KeyPath per ICE38/ICE43) -->
+    <Component Id="DesktopShortcutComponent" Directory="DesktopFolder" Guid="8E51B7F0-1A0C-4A28-88E2-2C9E1B5D4A05"
+               Transitive="yes"
+               Condition="CREATE_DESKTOP_SHORTCUT = 1">
+      <Shortcut Id="DesktopShortcut"
+                Name="MarinRGB"
+                Description="MarinRGB Lighting, Cooling &amp; Telemetry"
+                Target="[INSTALLFOLDER]MarinRGB.App.exe"
+                WorkingDirectory="INSTALLFOLDER"
+                Icon="MarinRgbIcon" />
+      <RegistryValue Root="HKCU" Key="Software\MarinRGB" Name="DesktopShortcutInstalled" Type="integer" Value="1" KeyPath="yes" />
+    </Component>
+
+    <!-- All remaining runtime DLLs, native runtimes, and modular plugins/manifests -->
+    <ComponentGroup Id="HarvestedPayloadFiles" Directory="INSTALLFOLDER">
+      <Files Include="$(var.StageDir)\**">
+        <Exclude Files="$(var.StageDir)\MarinRGB.App.exe" />
+        <Exclude Files="$(var.StageDir)\MarinRGB.Service.exe" />
+        <Exclude Files="$(var.StageDir)\createdump.exe" />
+        <Exclude Files="$(var.StageDir)\**\*.pdb" />
+      </Files>
+    </ComponentGroup>
+
+    <!-- Custom Actions for graceful close, High Priority Task Scheduler setup, PawnIO driver install, optional user-data purge, and Finish launch -->
+    <CustomAction Id="CloseRunningApp"
+                  Directory="INSTALLFOLDER"
+                  ExeCommand="&quot;[INSTALLED_DIR]MarinRGB.App.exe&quot; --close-running"
+                  Execute="immediate"
+                  Impersonate="yes"
+                  Return="ignore" />
+
+    <CustomAction Id="RegisterHighPriority"
+                  FileRef="MarinRGBAppExe"
+                  ExeCommand="--register-high-priority --user &quot;[%USERDOMAIN]\[LogonUser]&quot;"
+                  Execute="deferred"
+                  Impersonate="no"
+                  Return="ignore" />
+
+    <CustomAction Id="UnregisterHighPriority"
+                  FileRef="MarinRGBAppExe"
+                  ExeCommand="--unregister-high-priority"
+                  Execute="deferred"
+                  Impersonate="no"
+                  Return="ignore" />
+
+    <CustomAction Id="UnregisterHighPriorityOnOptOut"
+                  FileRef="MarinRGBAppExe"
+                  ExeCommand="--unregister-high-priority"
+                  Execute="deferred"
+                  Impersonate="no"
+                  Return="ignore" />
+
+    <CustomAction Id="InstallPawnIo"
+                  FileRef="MarinRGBAppExe"
+                  ExeCommand="--install-pawnio"
+                  Execute="deferred"
+                  Impersonate="no"
+                  Return="ignore" />
+
+    <!-- Pass explicit [AppDataFolder]MarinRGB alongside [LogonUser] so SYSTEM context always deletes the interactive user's profile dir -->
+    <CustomAction Id="PurgeUserData"
+                  FileRef="MarinRGBAppExe"
+                  ExeCommand="--purge-user-data --user &quot;[LogonUser]&quot; --user-appdata &quot;[AppDataFolder]MarinRGB&quot;"
+                  Execute="deferred"
+                  Impersonate="no"
+                  Return="ignore" />
+
+    <CustomAction Id="LaunchApplication"
+                  FileRef="MarinRGBAppExe"
+                  ExeCommand=""
+                  Impersonate="yes"
+                  Return="asyncNoWait" />
+
+    <InstallExecuteSequence>
+      <Custom Action="CloseRunningApp" Before="InstallValidate" Condition="INSTALLED_DIR" />
+      <Custom Action="UnregisterHighPriority" Before="RemoveFiles" Condition="REMOVE=&quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE" />
+      <Custom Action="PurgeUserData" After="UnregisterHighPriority" Condition="REMOVE=&quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE AND PURGE_USER_DATA=&quot;1&quot;" />
+      <Custom Action="RegisterHighPriority" After="InstallFiles" Condition="ENABLE_HIGH_PRIORITY = &quot;1&quot; AND NOT (REMOVE=&quot;ALL&quot;)" />
+      <Custom Action="UnregisterHighPriorityOnOptOut" After="InstallFiles" Condition="ENABLE_HIGH_PRIORITY &lt;&gt; &quot;1&quot; AND NOT (REMOVE=&quot;ALL&quot;) AND (WIX_UPGRADE_DETECTED OR Installed)" />
+      <Custom Action="InstallPawnIo" After="RegisterHighPriority" Condition="INSTALL_PAWNIO = &quot;1&quot; AND NOT (REMOVE=&quot;ALL&quot;)" />
+    </InstallExecuteSequence>
+
+    <!-- 4-State Version-Aware Interactive Setup Wizard -->
+    <UI Id="MarinRGB_Wizard">
+      <TextStyle Id="WixUI_Font_Normal" FaceName="Segoe UI" Size="8" />
+      <TextStyle Id="WixUI_Font_Bigger" FaceName="Segoe UI" Size="12" />
+      <TextStyle Id="WixUI_Font_Title" FaceName="Segoe UI" Size="9" Bold="yes" />
+
+      <Property Id="DefaultUIFont" Value="WixUI_Font_Normal" />
+
+      <DialogRef Id="BrowseDlg" />
+      <DialogRef Id="DiskCostDlg" />
+      <DialogRef Id="ErrorDlg" />
+      <DialogRef Id="FatalError" />
+      <DialogRef Id="FilesInUse" />
+      <DialogRef Id="MsiRMFilesInUse" />
+      <DialogRef Id="PrepareDlg" />
+      <DialogRef Id="ProgressDlg" />
+      <DialogRef Id="ResumeDlg" />
+      <DialogRef Id="UserExit" />
+      <DialogRef Id="InstallDirDlg" />
+      <DialogRef Id="VerifyReadyDlg" />
+      <DialogRef Id="ExitDialog" />
+
+      <!-- 1. FRESH INSTALL WELCOME DIALOG -->
+      <Dialog Id="FreshWelcomeDlg" Width="370" Height="270" Title="MarinRGB v$(var.ProductVersion) Setup">
+        <Control Id="Bitmap" Type="Bitmap" X="0" Y="0" Width="370" Height="234" TabSkip="no" Text="!(loc.WelcomeDlgBitmap)" />
+        <Control Id="Title" Type="Text" X="135" Y="20" Width="220" Height="46" Transparent="yes" NoPrefix="yes"
+                 Text="{\WixUI_Font_Bigger}Welcome to MarinRGB Setup" />
+        <Control Id="Description" Type="Text" X="135" Y="74" Width="220" Height="115" Transparent="yes" NoPrefix="yes"
+                 Text="This wizard will install MarinRGB v$(var.ProductVersion) on your computer.&#13;&#10;&#13;&#10;MarinRGB provides native RGB lighting control, PWM fan curves, hardware telemetry, and an optional background Windows Service — with zero ads or bloat.&#13;&#10;&#13;&#10;Click Next to choose your install location and setup options." />
+        <Control Id="BottomLine" Type="Line" X="0" Y="234" Width="370" Height="0" />
+        <Control Id="Back" Type="PushButton" X="180" Y="243" Width="56" Height="17" Disabled="yes" Text="!(loc.WixUIBack)" />
+        <Control Id="Next" Type="PushButton" X="236" Y="243" Width="56" Height="17" Default="yes" Text="!(loc.WixUINext)" />
+        <Control Id="Cancel" Type="PushButton" X="304" Y="243" Width="56" Height="17" Cancel="yes" Text="!(loc.WixUICancel)">
+          <Publish Event="SpawnDialog" Value="CancelDlg" />
+        </Control>
+      </Dialog>
+
+      <!-- 2. UPGRADE DETECTED DIALOG (Older Version Installed) -->
+      <Dialog Id="UpgradeWelcomeDlg" Width="370" Height="270" Title="Upgrade MarinRGB to v$(var.ProductVersion)">
+        <Control Id="Bitmap" Type="Bitmap" X="0" Y="0" Width="370" Height="234" TabSkip="no" Text="!(loc.WelcomeDlgBitmap)" />
+        <Control Id="Title" Type="Text" X="135" Y="20" Width="220" Height="44" Transparent="yes" NoPrefix="yes"
+                 Text="{\WixUI_Font_Bigger}Upgrade MarinRGB" />
+        <Control Id="DescWithVersion" Type="Text" X="135" Y="70" Width="220" Height="78" Transparent="yes" NoPrefix="yes"
+                 Text="MarinRGB v[INSTALLED_VERSION] is currently installed on this computer.&#13;&#10;&#13;&#10;Setup will upgrade it to v$(var.ProductVersion) while preserving all of your saved lighting profiles, fan curves, and settings."
+                 HideCondition="NOT INSTALLED_VERSION" />
+        <Control Id="DescFallback" Type="Text" X="135" Y="70" Width="220" Height="78" Transparent="yes" NoPrefix="yes"
+                 Text="An earlier version of MarinRGB is currently installed on this computer.&#13;&#10;&#13;&#10;Setup will upgrade it to v$(var.ProductVersion) while preserving all of your saved lighting profiles, fan curves, and settings."
+                 HideCondition="INSTALLED_VERSION" />
+        <Control Id="AutoCloseNote" Type="Text" X="135" Y="156" Width="220" Height="56" Transparent="yes" NoPrefix="yes"
+                 Text="If MarinRGB is running in the system tray, setup will close it automatically and restart the updated version once finished." />
+        <Control Id="BottomLine" Type="Line" X="0" Y="234" Width="370" Height="0" />
+        <Control Id="Customize" Type="PushButton" X="128" Y="243" Width="96" Height="17" Text="Customize Options" />
+        <Control Id="Upgrade" Type="PushButton" X="230" Y="243" Width="64" Height="17" Default="yes" Text="Upgrade" />
+        <Control Id="Cancel" Type="PushButton" X="304" Y="243" Width="56" Height="17" Cancel="yes" Text="!(loc.WixUICancel)">
+          <Publish Event="SpawnDialog" Value="CancelDlg" />
+        </Control>
+      </Dialog>
+
+      <!-- 3. SAME VERSION DETECTED DIALOG -->
+      <Dialog Id="SameVersionDlg" Width="370" Height="270" Title="MarinRGB v$(var.ProductVersion) Maintenance">
+        <Control Id="BannerBitmap" Type="Bitmap" X="0" Y="0" Width="370" Height="44" TabSkip="no" Text="!(loc.InstallDirDlgBannerBitmap)" />
+        <Control Id="BannerLine" Type="Line" X="0" Y="44" Width="370" Height="0" />
+        <Control Id="Title" Type="Text" X="15" Y="6" Width="320" Height="15" Transparent="yes" NoPrefix="yes"
+                 Text="{\WixUI_Font_Title}MarinRGB v$(var.ProductVersion) is Already Installed" />
+        <Control Id="Description" Type="Text" X="25" Y="23" Width="320" Height="15" Transparent="yes" NoPrefix="yes"
+                 Text="Choose whether to reinstall / repair MarinRGB or uninstall it from your computer." />
+
+        <Control Id="RepairButton" Type="PushButton" X="24" Y="64" Width="120" Height="22" Default="yes" Text="Reinstall / Repair" />
+        <Control Id="RepairDesc" Type="Text" X="156" Y="62" Width="194" Height="34" NoPrefix="yes"
+                 Text="Refreshes all program files, the MarinRGB Hardware Service, shortcuts, and High Priority startup tasks without touching your profiles." />
+
+        <Control Id="MidLine" Type="Line" X="20" Y="108" Width="330" Height="0" />
+
+        <Control Id="RemoveButton" Type="PushButton" X="24" Y="124" Width="120" Height="22" Text="Uninstall MarinRGB" />
+        <Control Id="RemoveDesc" Type="Text" X="156" Y="122" Width="194" Height="34" NoPrefix="yes"
+                 Text="Stops and removes MarinRGB, its Windows Service, shortcuts, and High Priority scheduled tasks. Restores all fans to BIOS Auto." />
+
+        <Control Id="PurgeCheckBox" Type="CheckBox" X="24" Y="168" Width="326" Height="17"
+                 Property="PURGE_USER_DATA" CheckBoxValue="1"
+                 Text="Also delete saved lighting profiles and fan curve settings on Uninstall" />
+        <Control Id="PawnIoUninstallNote" Type="Text" X="24" Y="192" Width="326" Height="32" NoPrefix="yes"
+                 Text="Note: Uninstalling leaves your profiles intact unless checked above. The shared PawnIO kernel driver is not removed automatically because other utilities may rely on it." />
+
+        <Control Id="BottomLine" Type="Line" X="0" Y="234" Width="370" Height="0" />
+        <Control Id="Cancel" Type="PushButton" X="304" Y="243" Width="56" Height="17" Cancel="yes" Text="!(loc.WixUICancel)">
+          <Publish Event="SpawnDialog" Value="CancelDlg" />
+        </Control>
+      </Dialog>
+
+      <!-- 4. NEWER VERSION DETECTED DIALOG -->
+      <Dialog Id="NewerVersionDlg" Width="370" Height="270" Title="MarinRGB v$(var.ProductVersion) Setup">
+        <Control Id="Bitmap" Type="Bitmap" X="0" Y="0" Width="370" Height="234" TabSkip="no" Text="!(loc.WelcomeDlgBitmap)" />
+        <Control Id="Title" Type="Text" X="135" Y="20" Width="220" Height="44" Transparent="yes" NoPrefix="yes"
+                 Text="{\WixUI_Font_Bigger}Newer Version Installed" />
+        <Control Id="DescNewerWithVer" Type="Text" X="135" Y="70" Width="220" Height="74" Transparent="yes" NoPrefix="yes"
+                 Text="MarinRGB v[INSTALLED_VERSION] is already installed on this PC, which is newer than this installer (v$(var.ProductVersion))."
+                 HideCondition="NOT INSTALLED_VERSION" />
+        <Control Id="DescNewerFallback" Type="Text" X="135" Y="70" Width="220" Height="74" Transparent="yes" NoPrefix="yes"
+                 Text="A newer version of MarinRGB is already installed on this PC than this installer (v$(var.ProductVersion))."
+                 HideCondition="INSTALLED_VERSION" />
+        <Control Id="RollbackGuidance" Type="Text" X="135" Y="126" Width="220" Height="88" Transparent="yes" NoPrefix="yes"
+                 Text="Direct downgrades are blocked to protect newer lighting profile and cooling settings schemas.&#13;&#10;&#13;&#10;If you intentionally want to roll back to v$(var.ProductVersion), uninstall the newer version from Windows Settings -> Apps first, then run this installer again." />
+        <Control Id="BottomLine" Type="Line" X="0" Y="234" Width="370" Height="0" />
+        <Control Id="Close" Type="PushButton" X="304" Y="243" Width="56" Height="17" Default="yes" Cancel="yes" Text="Close">
+          <Publish Event="EndDialog" Value="Exit" />
+        </Control>
+      </Dialog>
+
+      <!-- Custom Setup Options Dialog -->
+      <Dialog Id="SetupOptionsDlg" Width="370" Height="270" Title="MarinRGB v$(var.ProductVersion) Setup">
+        <Control Id="BannerBitmap" Type="Bitmap" X="0" Y="0" Width="370" Height="44" TabSkip="no" Text="!(loc.InstallDirDlgBannerBitmap)" />
+        <Control Id="BannerLine" Type="Line" X="0" Y="44" Width="370" Height="0" />
+        <Control Id="Title" Type="Text" X="15" Y="6" Width="280" Height="15" Transparent="yes" NoPrefix="yes"
+                 Text="{\WixUI_Font_Title}Setup Options" />
+        <Control Id="Description" Type="Text" X="25" Y="23" Width="280" Height="15" Transparent="yes" NoPrefix="yes"
+                 Text="Choose drivers, startup permissions, and shortcuts for MarinRGB." />
+
+        <Control Id="PawnIoCheckBox" Type="CheckBox" X="20" Y="60" Width="330" Height="17"
+                 Property="INSTALL_PAWNIO" CheckBoxValue="1"
+                 Text="Install PawnIO kernel driver (recommended for CPU temps &amp; fan curves)" />
+        <Control Id="PawnIoDesc" Type="Text" X="34" Y="77" Width="316" Height="28" NoPrefix="yes"
+                 Text="Downloads and installs the official Authenticode-signed PawnIO driver (Windows 11 HVCI compatible). Automatically skipped if PawnIO is already running." />
+
+        <Control Id="HighPriorityCheckBox" Type="CheckBox" X="20" Y="112" Width="330" Height="17"
+                 Property="ENABLE_HIGH_PRIORITY" CheckBoxValue="1"
+                 Text="Enable High Priority mode (launch elevated without UAC prompts + auto-start)" />
+        <Control Id="HighPriorityDesc" Type="Text" X="34" Y="129" Width="316" Height="30" NoPrefix="yes"
+                 Text="Registers a one-time elevated Windows Task Scheduler entry (like Wallpaper Engine) so MarinRGB has full fan &amp; sensor access without asking for UAC every launch." />
+
+        <Control Id="DesktopShortcutCheckBox" Type="CheckBox" X="20" Y="168" Width="330" Height="17"
+                 Property="CREATE_DESKTOP_SHORTCUT" CheckBoxValue="1"
+                 Text="Create a MarinRGB shortcut on the Desktop" />
+
+        <Control Id="ServiceNote" Type="Text" X="20" Y="196" Width="330" Height="26" NoPrefix="yes"
+                 Text="Note: The MarinRGB Hardware Service (MarinRGBService) is also installed automatically so your RGB lighting &amp; fan curves apply at system boot." />
+
+        <Control Id="BottomLine" Type="Line" X="0" Y="234" Width="370" Height="0" />
+        <Control Id="Back" Type="PushButton" X="180" Y="243" Width="56" Height="17" Text="!(loc.WixUIBack)" />
+        <Control Id="Next" Type="PushButton" X="236" Y="243" Width="56" Height="17" Default="yes" Text="!(loc.WixUINext)" />
+        <Control Id="Cancel" Type="PushButton" X="304" Y="243" Width="56" Height="17" Cancel="yes" Text="!(loc.WixUICancel)">
+          <Publish Event="SpawnDialog" Value="CancelDlg" />
+        </Control>
+      </Dialog>
+
+      <!-- Mutually Exclusive 4-State Entry Routing -->
+      <InstallUISequence>
+        <Show Dialog="NewerVersionDlg" Before="LaunchConditions" Condition="WIX_DOWNGRADE_DETECTED" />
+        <Show Dialog="FreshWelcomeDlg" Before="ProgressDlg" Condition="NOT Installed AND NOT WIX_UPGRADE_DETECTED AND NOT WIX_DOWNGRADE_DETECTED" />
+        <Show Dialog="UpgradeWelcomeDlg" Before="ProgressDlg" Condition="NOT Installed AND WIX_UPGRADE_DETECTED AND NOT WIX_DOWNGRADE_DETECTED" />
+        <Show Dialog="SameVersionDlg" Before="ProgressDlg" Condition="Installed AND NOT RESUME AND NOT Preselected AND NOT PATCH" />
+      </InstallUISequence>
+
+      <!-- Progress bar messages -->
+      <ProgressText Action="RegisterHighPriority" Message="Configuring High Priority UAC-free startup..." />
+      <ProgressText Action="UnregisterHighPriority" Message="Removing High Priority startup tasks..." />
+      <ProgressText Action="UnregisterHighPriorityOnOptOut" Message="Removing High Priority startup tasks..." />
+      <ProgressText Action="InstallPawnIo" Message="Checking and installing PawnIO kernel driver..." />
+      <ProgressText Action="PurgeUserData" Message="Removing saved profiles and settings..." />
+
+      <!-- Dialog Navigation Flow -->
+      <Publish Dialog="FreshWelcomeDlg" Control="Next" Event="NewDialog" Value="InstallDirDlg" />
+
+      <Publish Dialog="UpgradeWelcomeDlg" Control="Upgrade" Property="UPGRADE_CUSTOMIZE" Value="{}" Order="1" />
+      <Publish Dialog="UpgradeWelcomeDlg" Control="Upgrade" Event="NewDialog" Value="VerifyReadyDlg" Order="2" />
+      <Publish Dialog="UpgradeWelcomeDlg" Control="Customize" Property="UPGRADE_CUSTOMIZE" Value="1" Order="1" />
+      <Publish Dialog="UpgradeWelcomeDlg" Control="Customize" Event="NewDialog" Value="SetupOptionsDlg" Order="2" />
+
+      <!-- Clear mutually exclusive REMOVE / REINSTALL properties so Back -> switch mode never leaks flags -->
+      <Publish Dialog="SameVersionDlg" Control="RepairButton" Property="REMOVE" Value="{}" Order="1" />
+      <Publish Dialog="SameVersionDlg" Control="RepairButton" Property="WixUI_InstallMode" Value="Repair" Order="2" />
+      <Publish Dialog="SameVersionDlg" Control="RepairButton" Property="REINSTALL" Value="ALL" Order="3" />
+      <Publish Dialog="SameVersionDlg" Control="RepairButton" Property="REINSTALLMODE" Value="ecmus" Order="4" />
+      <Publish Dialog="SameVersionDlg" Control="RepairButton" Event="NewDialog" Value="VerifyReadyDlg" Order="5" />
+
+      <Publish Dialog="SameVersionDlg" Control="RemoveButton" Property="REINSTALL" Value="{}" Order="1" />
+      <Publish Dialog="SameVersionDlg" Control="RemoveButton" Property="REINSTALLMODE" Value="{}" Order="2" />
+      <Publish Dialog="SameVersionDlg" Control="RemoveButton" Property="WixUI_InstallMode" Value="Remove" Order="3" />
+      <Publish Dialog="SameVersionDlg" Control="RemoveButton" Property="REMOVE" Value="ALL" Order="4" />
+      <Publish Dialog="SameVersionDlg" Control="RemoveButton" Event="NewDialog" Value="VerifyReadyDlg" Order="5" />
+
+      <Publish Dialog="BrowseDlg" Control="OK" Event="SetTargetPath" Value="[_BrowseProperty]" Order="1" />
+      <Publish Dialog="BrowseDlg" Control="OK" Event="EndDialog" Value="Return" Order="2" />
+
+      <Publish Dialog="InstallDirDlg" Control="Back" Event="NewDialog" Value="FreshWelcomeDlg" />
+      <Publish Dialog="InstallDirDlg" Control="Next" Event="SetTargetPath" Value="[WIXUI_INSTALLDIR]" Order="1" />
+      <Publish Dialog="InstallDirDlg" Control="Next" Event="NewDialog" Value="SetupOptionsDlg" Order="2" />
+      <Publish Dialog="InstallDirDlg" Control="ChangeFolder" Property="_BrowseProperty" Value="[WIXUI_INSTALLDIR]" Order="1" />
+      <Publish Dialog="InstallDirDlg" Control="ChangeFolder" Event="SpawnDialog" Value="BrowseDlg" Order="2" />
+
+      <Publish Dialog="SetupOptionsDlg" Control="Back" Event="NewDialog" Value="InstallDirDlg" Order="1" Condition="NOT WIX_UPGRADE_DETECTED" />
+      <Publish Dialog="SetupOptionsDlg" Control="Back" Event="NewDialog" Value="UpgradeWelcomeDlg" Order="2" Condition="WIX_UPGRADE_DETECTED" />
+      <Publish Dialog="SetupOptionsDlg" Control="Next" Event="NewDialog" Value="VerifyReadyDlg" />
+
+      <Publish Dialog="VerifyReadyDlg" Control="Back" Event="NewDialog" Value="SetupOptionsDlg" Order="1" Condition="NOT Installed AND (NOT WIX_UPGRADE_DETECTED OR UPGRADE_CUSTOMIZE = &quot;1&quot;)" />
+      <Publish Dialog="VerifyReadyDlg" Control="Back" Event="NewDialog" Value="UpgradeWelcomeDlg" Order="2" Condition="NOT Installed AND WIX_UPGRADE_DETECTED AND NOT UPGRADE_CUSTOMIZE" />
+      <Publish Dialog="VerifyReadyDlg" Control="Back" Event="NewDialog" Value="SameVersionDlg" Order="3" Condition="Installed AND NOT PATCH" />
+
+      <!-- Launch after Fresh Install, Upgrade, or Repair (never on Uninstall) -->
+      <Publish Dialog="ExitDialog" Control="Finish" Event="DoAction" Value="LaunchApplication"
+               Condition="WIXUI_EXITDIALOGOPTIONALCHECKBOX = 1 AND NOT (REMOVE=&quot;ALL&quot;)" />
+      <Publish Dialog="ExitDialog" Control="Finish" Event="EndDialog" Value="Return" Order="999" />
+
+      <Property Id="ARPNOMODIFY" Value="1" />
+    </UI>
+
+    <UIRef Id="WixUI_Common" />
+    <UIRef Id="WixUI_ErrorProgressText" />
+
+  </Package>
+</Wix>

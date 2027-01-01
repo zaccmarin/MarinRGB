@@ -1,0 +1,28 @@
+{
+  "id": "radeon-led",
+  "name": "AMD Radeon RX 6950 XT USB LED",
+  "version": "1.0.0",
+  "minAbstractionsVersion": "1.0.0",
+  "category": "RgbDevice",
+  "lifecycleMode": "RuntimeToggleable",
+  "assemblyName": "MarinRGB.Module.RadeonLed",
+  "entryType": "MarinRGB.Module.RadeonLed.RadeonLedModule",
+  "description": "Direct USB HID driver for Cooler Master AMD Radeon RX 6000 series reference LED controller (2516:014D).",
+  "capabilities": {
+    "supportsDirectStreaming": true,
+    "supportsHardwareSave": true,
+    "keepAliveIntervalMs": null,
+    "maxFrameRateHz": 20,
+    "deviceCategory": "Peripheral",
+    "deviceRoleNote": "Cooler Master GPU Shroud LED · 2516:014D",
+    "hardwareSaveNote": "Controller retains the last applied static mode and color across reboots."
+  },
+  "safetyLimits": {
+    "minWriteIntervalMs": 30,
+    "maxConsecutiveErrorsBeforeTrip": 3,
+    "busLockScope": "ProcessLocal"
+  },
+  "defaultFeatureFlags": {
+    "enabled": true
+  }
+}

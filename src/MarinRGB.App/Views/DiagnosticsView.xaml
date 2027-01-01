@@ -1,0 +1,389 @@
+<UserControl x:Class="MarinRGB.App.Views.DiagnosticsView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="clr-namespace:MarinRGB.App.ViewModels">
+  <Grid>
+    <Grid.RowDefinitions>
+      <RowDefinition Height="Auto" />
+      <RowDefinition Height="*" />
+    </Grid.RowDefinitions>
+
+    <Border Grid.Row="0" Style="{StaticResource ViewHeaderBar}">
+      <Grid>
+        <Grid.ColumnDefinitions>
+          <ColumnDefinition Width="*" />
+          <ColumnDefinition Width="Auto" />
+        </Grid.ColumnDefinitions>
+        <TextBlock Grid.Column="0" Text="SYSTEM HEALTH &amp; DIAGNOSTICS" Style="{StaticResource ViewTitleText}" />
+        <StackPanel Grid.Column="1" Orientation="Horizontal">
+          <Button Content="Run Setup Wizard" Style="{StaticResource CompactButton}" Command="{Binding OpenSetupWizardCommand}" Margin="{StaticResource GapRightSm}" />
+          <Button Content="Re-check System" Style="{StaticResource CompactButton}" Command="{Binding RefreshSystemChecksCommand}" />
+        </StackPanel>
+      </Grid>
+    </Border>
+
+    <ScrollViewer Grid.Row="1" Background="{StaticResource CanvasBrush}" VerticalScrollBarVisibility="Auto">
+      <StackPanel Margin="{StaticResource PadLg}">
+
+        <!-- TOP HEALTH CHECKLIST (PawnIO, Service & Startup, Conflicts) -->
+        <TextBlock Text="HEALTH CHECKLIST" Style="{StaticResource SectionLabelText}" Margin="{StaticResource GapBottomXs}" />
+        <UniformGrid Rows="1" Columns="3" Margin="{StaticResource GapBottomLg}">
+
+          <!-- 1. PawnIO Driver Card -->
+          <Border Background="{StaticResource PanelBrush}" BorderBrush="{StaticResource BorderBrush}" BorderThickness="{StaticResource Hairline}"
+                  CornerRadius="{StaticResource RadiusCard}" Padding="{StaticResource PadCard}" Margin="{StaticResource GapRightSm}">
+            <Grid>
+              <Grid.RowDefinitions>
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="*" />
+                <RowDefinition Height="Auto" />
+              </Grid.RowDefinitions>
+              <Grid Grid.Row="0" Margin="{StaticResource GapBottomSm}">
+                <Grid.ColumnDefinitions>
+                  <ColumnDefinition Width="*" />
+                  <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <TextBlock Grid.Column="0" Text="PawnIO Driver" FontWeight="SemiBold" FontSize="{StaticResource FontSizeSubheading}" />
+                <Border Grid.Column="1" CornerRadius="{StaticResource RadiusPill}" Padding="{StaticResource PadBadge}">
+                  <Border.Style>
+                    <Style TargetType="Border">
+                      <Setter Property="Background" Value="{StaticResource StatusWarnSubtleBrush}" />
+                      <Style.Triggers>
+                        <DataTrigger Binding="{Binding IsPawnIoHealthy}" Value="True">
+                          <Setter Property="Background" Value="{StaticResource StatusOkSubtleBrush}" />
+                        </DataTrigger>
+                        <DataTrigger Binding="{Binding IsPawnIoMissing}" Value="True">
+                          <Setter Property="Background" Value="{StaticResource StatusFaultSubtleBrush}" />
+                        </DataTrigger>
+                      </Style.Triggers>
+                    </Style>
+                  </Border.Style>
+                  <TextBlock Text="{Binding PawnIoStateText}">
+                    <TextBlock.Style>
+                      <Style TargetType="TextBlock" BasedOn="{StaticResource MonoSmallText}">
+                        <Setter Property="Foreground" Value="{StaticResource StatusWarnBrush}" />
+                        <Style.Triggers>
+                          <DataTrigger Binding="{Binding IsPawnIoHealthy}" Value="True">
+                            <Setter Property="Foreground" Value="{StaticResource StatusOkBrush}" />
+                          </DataTrigger>
+                          <DataTrigger Binding="{Binding IsPawnIoMissing}" Value="True">
+                            <Setter Property="Foreground" Value="{StaticResource StatusFaultBrush}" />
+                          </DataTrigger>
+                        </Style.Triggers>
+                      </Style>
+                    </TextBlock.Style>
+                  </TextBlock>
+                </Border>
+              </Grid>
+              <TextBlock Grid.Row="1" Text="{Binding PawnIoSummary}" Style="{StaticResource SecondaryText}" TextWrapping="Wrap" Margin="{StaticResource GapBottomSm}" />
+              <Button Grid.Row="2" Content="Install PawnIO" Style="{StaticResource AccentButton}"
+                      Command="{Binding InstallPawnIoCommand}"
+                      Visibility="{Binding IsPawnIoMissing, Converter={StaticResource BoolToVis}}"
+                      HorizontalAlignment="Left" />
+            </Grid>
+          </Border>
+
+          <!-- 2. Background Service & High Priority Startup Card (displays both ServiceSummary and HighPrioritySummary) -->
+          <Border Background="{StaticResource PanelBrush}" BorderBrush="{StaticResource BorderBrush}" BorderThickness="{StaticResource Hairline}"
+                  CornerRadius="{StaticResource RadiusCard}" Padding="{StaticResource PadCard}" Margin="{StaticResource GapRightSm}">
+            <Grid>
+              <Grid.RowDefinitions>
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="*" />
+                <RowDefinition Height="Auto" />
+              </Grid.RowDefinitions>
+              <Grid Grid.Row="0" Margin="{StaticResource GapBottomSm}">
+                <Grid.ColumnDefinitions>
+                  <ColumnDefinition Width="*" />
+                  <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <TextBlock Grid.Column="0" Text="MarinRGB Service" FontWeight="SemiBold" FontSize="{StaticResource FontSizeSubheading}" />
+                <Border Grid.Column="1" CornerRadius="{StaticResource RadiusPill}" Padding="{StaticResource PadBadge}">
+                  <Border.Style>
+                    <Style TargetType="Border">
+                      <Setter Property="Background" Value="{StaticResource ElevatedBrush}" />
+                      <Style.Triggers>
+                        <DataTrigger Binding="{Binding IsServiceRunning}" Value="True">
+                          <Setter Property="Background" Value="{StaticResource StatusOkSubtleBrush}" />
+                        </DataTrigger>
+                      </Style.Triggers>
+                    </Style>
+                  </Border.Style>
+                  <TextBlock Text="{Binding ServiceStateText}">
+                    <TextBlock.Style>
+                      <Style TargetType="TextBlock" BasedOn="{StaticResource MonoSmallText}">
+                        <Style.Triggers>
+                          <DataTrigger Binding="{Binding IsServiceRunning}" Value="True">
+                            <Setter Property="Foreground" Value="{StaticResource StatusOkBrush}" />
+                          </DataTrigger>
+                        </Style.Triggers>
+                      </Style>
+                    </TextBlock.Style>
+                  </TextBlock>
+                </Border>
+              </Grid>
+              <StackPanel Grid.Row="1" Margin="{StaticResource GapBottomSm}">
+                <TextBlock Text="{Binding ServiceSummary}" Style="{StaticResource SecondaryText}" TextWrapping="Wrap" Margin="{StaticResource GapBottomXs}" />
+                <TextBlock Text="{Binding HighPrioritySummary}" Style="{StaticResource MutedText}" TextWrapping="Wrap" />
+              </StackPanel>
+              <StackPanel Grid.Row="2" Orientation="Horizontal">
+                <Button Content="{Binding HighPriorityButtonText}" Style="{StaticResource CompactButton}"
+                        Command="{Binding ToggleHighPriorityCommand}" Margin="{StaticResource GapRightXs}" />
+                <Button Content="{Binding ServiceActionText}" Style="{StaticResource CompactButton}"
+                        Command="{Binding ToggleBackgroundServiceCommand}"
+                        IsEnabled="{Binding IsServiceInstalled}" />
+              </StackPanel>
+            </Grid>
+          </Border>
+
+          <!-- 3. Conflicting Services Health Card (BorderBrush set in Style so DataTrigger takes effect) -->
+          <Border Background="{StaticResource PanelBrush}" BorderThickness="{StaticResource Hairline}"
+                  CornerRadius="{StaticResource RadiusCard}" Padding="{StaticResource PadCard}">
+            <Border.Style>
+              <Style TargetType="Border">
+                <Setter Property="BorderBrush" Value="{StaticResource BorderBrush}" />
+                <Style.Triggers>
+                  <DataTrigger Binding="{Binding HasRunningConflicts}" Value="True">
+                    <Setter Property="BorderBrush" Value="{StaticResource StatusWarnBrush}" />
+                  </DataTrigger>
+                </Style.Triggers>
+              </Style>
+            </Border.Style>
+            <Grid>
+              <Grid.RowDefinitions>
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="*" />
+                <RowDefinition Height="Auto" />
+              </Grid.RowDefinitions>
+              <Grid Grid.Row="0" Margin="{StaticResource GapBottomSm}">
+                <Grid.ColumnDefinitions>
+                  <ColumnDefinition Width="*" />
+                  <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <TextBlock Grid.Column="0" Text="Vendor Conflicts" FontWeight="SemiBold" FontSize="{StaticResource FontSizeSubheading}" />
+                <Border Grid.Column="1" CornerRadius="{StaticResource RadiusPill}" Padding="{StaticResource PadBadge}">
+                  <Border.Style>
+                    <Style TargetType="Border">
+                      <Setter Property="Background" Value="{StaticResource StatusOkSubtleBrush}" />
+                      <Style.Triggers>
+                        <DataTrigger Binding="{Binding HasRunningConflicts}" Value="True">
+                          <Setter Property="Background" Value="{StaticResource StatusWarnSubtleBrush}" />
+                        </DataTrigger>
+                      </Style.Triggers>
+                    </Style>
+                  </Border.Style>
+                  <TextBlock>
+                    <TextBlock.Style>
+                      <Style TargetType="TextBlock" BasedOn="{StaticResource MonoSmallText}">
+                        <Setter Property="Text" Value="All Clear" />
+                        <Setter Property="Foreground" Value="{StaticResource StatusOkBrush}" />
+                        <Style.Triggers>
+                          <DataTrigger Binding="{Binding HasRunningConflicts}" Value="True">
+                            <Setter Property="Text" Value="{Binding RunningConflictCount, StringFormat={}{0} Active}" />
+                            <Setter Property="Foreground" Value="{StaticResource StatusWarnBrush}" />
+                          </DataTrigger>
+                        </Style.Triggers>
+                      </Style>
+                    </TextBlock.Style>
+                  </TextBlock>
+                </Border>
+              </Grid>
+              <TextBlock Grid.Row="1" Text="{Binding ConflictsSummaryText}" Style="{StaticResource SecondaryText}" TextWrapping="Wrap" Margin="{StaticResource GapBottomSm}" />
+              <Button Grid.Row="2" Content="Resolve All (Stop)" Style="{StaticResource WarnButton}"
+                      Command="{Binding StopAllConflictsCommand}"
+                      Visibility="{Binding HasRunningConflicts, Converter={StaticResource BoolToVis}}"
+                      HorizontalAlignment="Left" />
+            </Grid>
+          </Border>
+        </UniformGrid>
+
+        <!-- Startup Preferences Row -->
+        <Border Background="{StaticResource PanelBrush}" BorderBrush="{StaticResource BorderBrush}" BorderThickness="{StaticResource Hairline}"
+                CornerRadius="{StaticResource RadiusCard}" Padding="{StaticResource PadRow}" Margin="{StaticResource GapBottomLg}">
+          <StackPanel Orientation="Horizontal">
+            <CheckBox Content="Start automatically at Windows logon" Style="{StaticResource FlatCheckBox}"
+                      IsChecked="{Binding StartWithWindows, Mode=TwoWay}" Margin="{StaticResource GapRightMd}" />
+            <CheckBox Content="Minimize to system tray on close" Style="{StaticResource FlatCheckBox}"
+                      IsChecked="{Binding MinimizeToTray, Mode=TwoWay}" />
+          </StackPanel>
+        </Border>
+
+        <!-- Conflicting Vendor Services Resolution Table -->
+        <Grid Margin="{StaticResource GapBottomXs}">
+          <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="*" />
+            <ColumnDefinition Width="Auto" />
+          </Grid.ColumnDefinitions>
+          <TextBlock Grid.Column="0" Text="DETECTED VENDOR RGB &amp; FAN SERVICES" Style="{StaticResource SectionLabelText}" />
+          <Button Grid.Column="1" Content="Stop All Running" Style="{StaticResource WarnButton}"
+                  Command="{Binding StopAllConflictsCommand}"
+                  Visibility="{Binding HasRunningConflicts, Converter={StaticResource BoolToVis}}" />
+        </Grid>
+        <Border Background="{StaticResource PanelBrush}" BorderBrush="{StaticResource BorderBrush}" BorderThickness="{StaticResource Hairline}"
+                CornerRadius="{StaticResource RadiusCard}" Margin="{StaticResource GapBottomLg}">
+          <StackPanel>
+            <TextBlock Text="No known conflicting vendor RGB or fan services are installed on this system."
+                       Style="{StaticResource MutedText}" Padding="{StaticResource PadRow}"
+                       Visibility="{Binding HasInstalledConflicts, Converter={StaticResource BoolToVis}, ConverterParameter=invert}" />
+            <ItemsControl ItemsSource="{Binding Conflicts}"
+                          Visibility="{Binding HasInstalledConflicts, Converter={StaticResource BoolToVis}}">
+              <ItemsControl.ItemTemplate>
+                <DataTemplate DataType="{x:Type vm:ConflictRowViewModel}">
+                  <Border BorderBrush="{StaticResource BorderBrush}" BorderThickness="{StaticResource HairlineBottom}" Padding="{StaticResource PadRow}">
+                    <Grid>
+                      <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="220" />
+                        <ColumnDefinition Width="96" />
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                      </Grid.ColumnDefinitions>
+                      <StackPanel Grid.Column="0">
+                        <TextBlock Text="{Binding DisplayName}" FontWeight="SemiBold" />
+                        <TextBlock Text="{Binding ServiceName}" Style="{StaticResource MonoSmallText}" />
+                      </StackPanel>
+                      <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                        <Ellipse>
+                          <Ellipse.Style>
+                            <Style TargetType="Ellipse" BasedOn="{StaticResource StatusDot}">
+                              <Setter Property="Fill" Value="{StaticResource TextMutedBrush}" />
+                              <Style.Triggers>
+                                <DataTrigger Binding="{Binding IsRunning}" Value="True">
+                                  <Setter Property="Fill" Value="{StaticResource StatusWarnBrush}" />
+                                </DataTrigger>
+                              </Style.Triggers>
+                            </Style>
+                          </Ellipse.Style>
+                        </Ellipse>
+                        <TextBlock Text="{Binding StatusLabel}" Style="{StaticResource MonoSmallText}" />
+                      </StackPanel>
+                      <TextBlock Grid.Column="2" Text="{Binding Impact}" Style="{StaticResource SecondaryText}" TextTrimming="CharacterEllipsis" Margin="{StaticResource GapRightMd}" />
+                      <Button Grid.Column="3" Content="{Binding ActionLabel}" Style="{StaticResource CompactButton}" Command="{Binding ToggleServiceCommand}" />
+                    </Grid>
+                  </Border>
+                </DataTemplate>
+              </ItemsControl.ItemTemplate>
+            </ItemsControl>
+          </StackPanel>
+        </Border>
+
+        <!-- Collapsible Modules Table -->
+        <Expander Style="{StaticResource FlatExpander}" Header="{Binding ModulesHeaderText}" IsExpanded="False" Margin="{StaticResource GapBottomMd}">
+          <StackPanel>
+            <Border Background="{StaticResource CanvasBrush}" BorderBrush="{StaticResource BorderBrush}" BorderThickness="{StaticResource HairlineBottom}" Padding="{StaticResource PadRow}">
+              <Grid>
+                <Grid.ColumnDefinitions>
+                  <ColumnDefinition Width="220" />
+                  <ColumnDefinition Width="72" />
+                  <ColumnDefinition Width="126" />
+                  <ColumnDefinition Width="134" />
+                  <ColumnDefinition Width="*" />
+                  <ColumnDefinition Width="52" />
+                </Grid.ColumnDefinitions>
+                <TextBlock Grid.Column="0" Text="MODULE" Style="{StaticResource SectionLabelText}" />
+                <TextBlock Grid.Column="1" Text="VERSION" Style="{StaticResource SectionLabelText}" />
+                <TextBlock Grid.Column="2" Text="STATE" Style="{StaticResource SectionLabelText}" />
+                <TextBlock Grid.Column="3" Text="RELOAD POLICY" Style="{StaticResource SectionLabelText}" />
+                <TextBlock Grid.Column="4" Text="NOTES" Style="{StaticResource SectionLabelText}" />
+                <TextBlock Grid.Column="5" Text="ACTIVE" Style="{StaticResource SectionLabelText}" HorizontalAlignment="Right" />
+              </Grid>
+            </Border>
+
+            <ItemsControl ItemsSource="{Binding Modules}">
+              <ItemsControl.ItemTemplate>
+                <DataTemplate DataType="{x:Type vm:ModuleRowViewModel}">
+                  <Border BorderBrush="{StaticResource BorderBrush}" BorderThickness="{StaticResource HairlineBottom}" Padding="{StaticResource PadRow}">
+                    <Grid>
+                      <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="220" />
+                        <ColumnDefinition Width="72" />
+                        <ColumnDefinition Width="126" />
+                        <ColumnDefinition Width="134" />
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="52" />
+                      </Grid.ColumnDefinitions>
+                      <StackPanel Grid.Column="0">
+                        <TextBlock Text="{Binding Name}" FontWeight="SemiBold" />
+                        <TextBlock Text="{Binding ModuleId}" Style="{StaticResource MonoSmallText}" />
+                      </StackPanel>
+                      <TextBlock Grid.Column="1" Text="{Binding Version, StringFormat=v{0}}" Style="{StaticResource MonoSmallText}" />
+                      <Border Grid.Column="2" HorizontalAlignment="Left" CornerRadius="{StaticResource RadiusPill}" Padding="{StaticResource PadBadge}">
+                        <Border.Style>
+                          <Style TargetType="Border">
+                            <Setter Property="Background" Value="{StaticResource ElevatedBrush}" />
+                            <Style.Triggers>
+                              <DataTrigger Binding="{Binding IsStateActive}" Value="True">
+                                <Setter Property="Background" Value="{StaticResource StatusOkSubtleBrush}" />
+                              </DataTrigger>
+                              <DataTrigger Binding="{Binding IsStateWarning}" Value="True">
+                                <Setter Property="Background" Value="{StaticResource StatusWarnSubtleBrush}" />
+                              </DataTrigger>
+                              <DataTrigger Binding="{Binding IsStateError}" Value="True">
+                                <Setter Property="Background" Value="{StaticResource StatusFaultSubtleBrush}" />
+                              </DataTrigger>
+                            </Style.Triggers>
+                          </Style>
+                        </Border.Style>
+                        <TextBlock Text="{Binding StateBadge}">
+                          <TextBlock.Style>
+                            <Style TargetType="TextBlock" BasedOn="{StaticResource MonoSmallText}">
+                              <Style.Triggers>
+                                <DataTrigger Binding="{Binding IsStateActive}" Value="True">
+                                  <Setter Property="Foreground" Value="{StaticResource StatusOkBrush}" />
+                                </DataTrigger>
+                                <DataTrigger Binding="{Binding IsStateWarning}" Value="True">
+                                  <Setter Property="Foreground" Value="{StaticResource StatusWarnBrush}" />
+                                </DataTrigger>
+                                <DataTrigger Binding="{Binding IsStateError}" Value="True">
+                                  <Setter Property="Foreground" Value="{StaticResource StatusFaultBrush}" />
+                                </DataTrigger>
+                              </Style.Triggers>
+                            </Style>
+                          </TextBlock.Style>
+                        </TextBlock>
+                      </Border>
+                      <TextBlock Grid.Column="3" Text="{Binding LifecycleLabel}" Style="{StaticResource SecondaryText}" />
+                      <TextBlock Grid.Column="4" Text="{Binding Reason}" Style="{StaticResource MutedText}" TextTrimming="CharacterEllipsis" Margin="{StaticResource GapRightSm}" />
+                      <CheckBox Grid.Column="5" Style="{StaticResource FlatToggleSwitch}"
+                                IsChecked="{Binding RuntimeEnabled, Mode=TwoWay}"
+                                ToolTip="Enable or mute this module"
+                                AutomationProperties.Name="{Binding Name}"
+                                HorizontalAlignment="Right" />
+                    </Grid>
+                  </Border>
+                </DataTemplate>
+              </ItemsControl.ItemTemplate>
+            </ItemsControl>
+          </StackPanel>
+        </Expander>
+
+        <!-- Collapsible Event & Protocol Log Drawer (Virtualized & Selectable) -->
+        <Expander Style="{StaticResource FlatExpander}" Header="Event &amp; Protocol Log" IsExpanded="False">
+          <StackPanel Margin="{StaticResource PadMd}">
+            <Button Content="Clear Log" Style="{StaticResource CompactButton}" Command="{Binding ClearLogsCommand}"
+                    HorizontalAlignment="Right" Margin="{StaticResource GapBottomSm}" />
+            <ListBox Style="{StaticResource VirtualLogListBox}"
+                     ItemsSource="{Binding LogLines}"
+                     Height="200"
+                     AutomationProperties.Name="Event and Protocol Log">
+              <ListBox.ItemTemplate>
+                <DataTemplate>
+                  <TextBox Text="{Binding Mode=OneWay}"
+                           IsReadOnly="True"
+                           BorderThickness="0"
+                           Background="Transparent"
+                           Padding="0"
+                           FontFamily="{StaticResource MonoFont}"
+                           FontSize="11"
+                           Foreground="{StaticResource TextSecondaryBrush}"
+                           TextWrapping="Wrap" />
+                </DataTemplate>
+              </ListBox.ItemTemplate>
+            </ListBox>
+          </StackPanel>
+        </Expander>
+
+        <TextBlock Text="{Binding StatusNotice}" Style="{StaticResource SecondaryText}" Margin="{StaticResource GapTopMd}" />
+      </StackPanel>
+    </ScrollViewer>
+  </Grid>
+</UserControl>

@@ -1,0 +1,28 @@
+{
+  "id": "asus-aura",
+  "name": "ASUS Aura USB Controller",
+  "version": "1.0.0",
+  "minAbstractionsVersion": "1.0.0",
+  "category": "RgbDevice",
+  "lifecycleMode": "RuntimeToggleable",
+  "assemblyName": "MarinRGB.Module.AsusAura",
+  "entryType": "MarinRGB.Module.AsusAura.AsusAuraModule",
+  "description": "Direct USB HID driver for ASUS ROG STRIX Aura motherboard controllers (0B05:1939).",
+  "capabilities": {
+    "supportsDirectStreaming": true,
+    "supportsHardwareSave": true,
+    "keepAliveIntervalMs": null,
+    "maxFrameRateHz": 30,
+    "deviceCategory": "Controller",
+    "deviceRoleNote": "Motherboard Aura Controller · 0B05:1939",
+    "hardwareSaveNote": "Commits Static hardware effect to Aura controller (0xEC 0x35/0x36/0x3F)."
+  },
+  "safetyLimits": {
+    "minWriteIntervalMs": 20,
+    "maxConsecutiveErrorsBeforeTrip": 3,
+    "busLockScope": "ProcessLocal"
+  },
+  "defaultFeatureFlags": {
+    "enabled": true
+  }
+}

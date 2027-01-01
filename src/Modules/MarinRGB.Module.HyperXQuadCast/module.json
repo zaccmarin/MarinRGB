@@ -1,0 +1,28 @@
+{
+  "id": "hyperx-quadcast",
+  "name": "HyperX QuadCast S",
+  "version": "1.0.0",
+  "minAbstractionsVersion": "1.0.0",
+  "category": "RgbDevice",
+  "lifecycleMode": "RuntimeToggleable",
+  "assemblyName": "MarinRGB.Module.HyperXQuadCast",
+  "entryType": "MarinRGB.Module.HyperXQuadCast.HyperXQuadCastModule",
+  "description": "Direct USB HID Feature Report driver for HyperX QuadCast S (0951:171F), filtering out audio endpoint 0951:171D.",
+  "capabilities": {
+    "supportsDirectStreaming": true,
+    "supportsHardwareSave": true,
+    "keepAliveIntervalMs": 120,
+    "maxFrameRateHz": 12,
+    "deviceCategory": "Peripheral",
+    "deviceRoleNote": "RGB HID Feature · Audio PID 171D Filtered",
+    "hardwareSaveNote": "Commits static 2-zone color preset to microphone onboard memory."
+  },
+  "safetyLimits": {
+    "minWriteIntervalMs": 40,
+    "maxConsecutiveErrorsBeforeTrip": 3,
+    "busLockScope": "ProcessLocal"
+  },
+  "defaultFeatureFlags": {
+    "enabled": true
+  }
+}

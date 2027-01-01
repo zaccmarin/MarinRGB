@@ -1,0 +1,51 @@
+name: CI
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-and-test:
+    name: Build, Test & Package MSI (win-x64)
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Setup .NET 10 SDK
+        uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Restore dependencies
+        shell: pwsh
+        run: dotnet restore MarinRGB.sln --nologo
+
+      - name: Run unit tests (Release)
+        shell: pwsh
+        run: dotnet test MarinRGB.sln -c Release --no-restore --nologo --verbosity normal
+
+      - name: Build WiX MSI installer (unsigned CI verification)
+        shell: pwsh
+        run: .\scripts\build-msi.ps1
+
+      - name: Upload unsigned CI MSI artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: MarinRGB-ci-msi-unsigned
+          path: |
+            dist/MarinRGB-*-x64.msi
+            dist/MarinRGB-*-x64.msi.sha256
+          if-no-files-found: error
+          retention-days: 7

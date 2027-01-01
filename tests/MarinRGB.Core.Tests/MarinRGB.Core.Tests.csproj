@@ -1,0 +1,25 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <IsPackable>false</IsPackable>
+    <RootNamespace>MarinRGB.Core.Tests</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.13.0" />
+    <PackageReference Include="xunit" Version="2.9.3" />
+    <PackageReference Include="xunit.runner.visualstudio" Version="3.0.2" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\MarinRGB.Abstractions\MarinRGB.Abstractions.csproj" />
+    <ProjectReference Include="..\..\src\MarinRGB.Core\MarinRGB.Core.csproj" />
+    <ProjectReference Include="..\..\src\MarinRGB.Infrastructure.Hid\MarinRGB.Infrastructure.Hid.csproj" />
+    <ProjectReference Include="..\..\src\Modules\MarinRGB.Module.BuiltInEffects\MarinRGB.Module.BuiltInEffects.csproj" />
+    <ProjectReference Include="..\..\src\Modules\MarinRGB.Module.AsusAura\MarinRGB.Module.AsusAura.csproj" />
+    <ProjectReference Include="..\..\src\Modules\MarinRGB.Module.CorsairNodePro\MarinRGB.Module.CorsairNodePro.csproj" />
+    <ProjectReference Include="..\..\src\Modules\MarinRGB.Module.LogitechHidPP\MarinRGB.Module.LogitechHidPP.csproj" />
+    <ProjectReference Include="..\..\src\Modules\MarinRGB.Module.HyperXQuadCast\MarinRGB.Module.HyperXQuadCast.csproj" />
+    <ProjectReference Include="..\..\src\Modules\MarinRGB.Module.RazerChroma\MarinRGB.Module.RazerChroma.csproj" />
+    <ProjectReference Include="..\..\src\Modules\MarinRGB.Module.RadeonLed\MarinRGB.Module.RadeonLed.csproj" />
+    <ProjectReference Include="..\..\src\Modules\MarinRGB.Module.LibreHardwareMonitor\MarinRGB.Module.LibreHardwareMonitor.csproj" />
+  </ItemGroup>
+</Project>

@@ -1,0 +1,413 @@
+<UserControl x:Class="MarinRGB.App.Views.DevicesView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:controls="clr-namespace:MarinRGB.App.Controls"
+             xmlns:vm="clr-namespace:MarinRGB.App.ViewModels">
+  <UserControl.Resources>
+    <!-- Keyboard-focusable Device Card (sibling interactive controls, no nested Button-in-Button; Style setters fix trigger precedence) -->
+    <DataTemplate x:Key="DeviceCardTemplate" DataType="{x:Type vm:DeviceListItemViewModel}">
+      <Border Margin="{StaticResource GridCellMargin}"
+              CornerRadius="{StaticResource RadiusCard}"
+              Padding="{StaticResource PadCard}"
+              Cursor="Hand"
+              Focusable="True"
+              AutomationProperties.Name="{Binding DisplayName}">
+        <Border.InputBindings>
+          <MouseBinding MouseAction="LeftClick"
+                        Command="{Binding DataContext.SelectItemCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                        CommandParameter="{Binding}" />
+          <KeyBinding Key="Enter"
+                      Command="{Binding DataContext.SelectItemCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                      CommandParameter="{Binding}" />
+          <KeyBinding Key="Space"
+                      Command="{Binding DataContext.SelectItemCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                      CommandParameter="{Binding}" />
+        </Border.InputBindings>
+        <Border.Style>
+          <Style TargetType="Border">
+            <Setter Property="Background" Value="{StaticResource PanelBrush}" />
+            <Setter Property="BorderBrush" Value="{StaticResource BorderBrush}" />
+            <Setter Property="BorderThickness" Value="{StaticResource Hairline}" />
+            <Style.Triggers>
+              <Trigger Property="IsMouseOver" Value="True">
+                <Setter Property="Background" Value="{StaticResource ElevatedBrush}" />
+              </Trigger>
+              <Trigger Property="IsKeyboardFocused" Value="True">
+                <Setter Property="BorderBrush" Value="{StaticResource AccentHoverBrush}" />
+                <Setter Property="BorderThickness" Value="{StaticResource SelectedBorder}" />
+              </Trigger>
+              <DataTrigger Binding="{Binding IsSelected}" Value="True">
+                <Setter Property="BorderBrush" Value="{StaticResource AccentBrush}" />
+                <Setter Property="BorderThickness" Value="{StaticResource SelectedBorder}" />
+                <Setter Property="Background" Value="{StaticResource ElevatedBrush}" />
+              </DataTrigger>
+              <DataTrigger Binding="{Binding IsFaulted}" Value="True">
+                <Setter Property="BorderBrush" Value="{StaticResource StatusWarnBrush}" />
+              </DataTrigger>
+            </Style.Triggers>
+          </Style>
+        </Border.Style>
+        <StackPanel>
+          <Grid Margin="{StaticResource GapBottomSm}">
+            <Grid.ColumnDefinitions>
+              <ColumnDefinition Width="Auto" />
+              <ColumnDefinition Width="*" />
+              <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+
+            <!-- Hardware Icon with True-Color Accent Indicator -->
+            <Border Grid.Column="0" Width="40" Height="40"
+                    Margin="{StaticResource GapRightMd}"
+                    Background="{StaticResource CanvasBrush}"
+                    BorderBrush="{StaticResource BorderStrongBrush}"
+                    BorderThickness="{StaticResource Hairline}"
+                    CornerRadius="{StaticResource RadiusTight}">
+              <Path Width="20" Height="20" Stretch="Uniform"
+                    Data="{Binding DeviceId, Converter={StaticResource DeviceIcon}}"
+                    Fill="{Binding PreviewHex, Converter={StaticResource HexToBrush}}"
+                    HorizontalAlignment="Center" VerticalAlignment="Center" />
+            </Border>
+
+            <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="{StaticResource GapRightSm}">
+              <TextBlock Text="{Binding DisplayName}" FontWeight="SemiBold" FontSize="{StaticResource FontSizeSubheading}" TextTrimming="CharacterEllipsis" />
+              <TextBlock Text="{Binding Subtitle}" Style="{StaticResource MutedText}" TextTrimming="CharacterEllipsis" />
+            </StackPanel>
+
+            <CheckBox Grid.Column="2" Style="{StaticResource FlatToggleSwitch}"
+                      IsChecked="{Binding Enabled, Mode=TwoWay}"
+                      ToolTip="Enable or disable RGB output on this device"
+                      AutomationProperties.Name="Enable Device"
+                      VerticalAlignment="Top" />
+          </Grid>
+
+          <!-- Clean Typography Metadata Row -->
+          <Grid>
+            <Grid.ColumnDefinitions>
+              <ColumnDefinition Width="Auto" />
+              <ColumnDefinition Width="*" />
+              <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+            <Border Grid.Column="0" Width="8" Height="8" CornerRadius="{StaticResource RadiusTight}"
+                    Background="{Binding PreviewHex, Converter={StaticResource HexToBrush}}"
+                    Margin="{StaticResource GapRightXs}" />
+            <TextBlock Grid.Column="1" Text="{Binding MetaLine}" Style="{StaticResource MonoSmallText}" TextTrimming="CharacterEllipsis" />
+            <TextBlock Grid.Column="2" Text="{Binding BrightnessPercent, StringFormat={}{0}%}" Style="{StaticResource MonoSmallText}" />
+          </Grid>
+
+          <!-- Inline Fault Row + Retry -->
+          <Grid Margin="{StaticResource GapTopSm}"
+                Visibility="{Binding FaultText, Converter={StaticResource NotEmptyToVis}}">
+            <Grid.ColumnDefinitions>
+              <ColumnDefinition Width="*" />
+              <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+            <TextBlock Grid.Column="0" Text="{Binding FaultText}" Style="{StaticResource FaultText}" TextTrimming="CharacterEllipsis" Margin="{StaticResource GapRightSm}" />
+            <Button Grid.Column="1" Content="Retry" Style="{StaticResource CompactButton}"
+                    Command="{Binding RetryCommand}"
+                    Visibility="{Binding IsFaulted, Converter={StaticResource BoolToVis}}" />
+          </Grid>
+        </StackPanel>
+      </Border>
+    </DataTemplate>
+  </UserControl.Resources>
+
+  <Grid>
+    <Grid.RowDefinitions>
+      <RowDefinition Height="Auto" />
+      <RowDefinition Height="*" />
+    </Grid.RowDefinitions>
+
+    <!-- Single-Purpose Header -->
+    <Border Grid.Row="0" Style="{StaticResource ViewHeaderBar}">
+      <Grid>
+        <Grid.ColumnDefinitions>
+          <ColumnDefinition Width="*" />
+          <ColumnDefinition Width="Auto" />
+        </Grid.ColumnDefinitions>
+        <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
+          <TextBlock Text="DEVICES &amp; ZONES" Style="{StaticResource ViewTitleText}" Margin="{StaticResource GapRightMd}" />
+          <TextBlock Text="{Binding DeviceSummaryText}" Style="{StaticResource MonoSmallText}" />
+        </StackPanel>
+        <Button Grid.Column="1" Content="Rescan Devices" Style="{StaticResource CompactButton}" Command="{Binding RescanCommand}" />
+      </Grid>
+    </Border>
+
+    <!-- Balanced Master-Detail Split -->
+    <Grid Grid.Row="1">
+      <Grid.ColumnDefinitions>
+        <ColumnDefinition Width="*" />
+        <ColumnDefinition Width="420" />
+      </Grid.ColumnDefinitions>
+
+      <!-- Left: Responsive 2-Column Hardware Grid -->
+      <ScrollViewer Grid.Column="0" Background="{StaticResource CanvasBrush}" VerticalScrollBarVisibility="Auto">
+        <StackPanel Margin="{StaticResource PadLg}">
+          <Border Background="{StaticResource PanelBrush}"
+                  BorderBrush="{StaticResource BorderBrush}"
+                  BorderThickness="{StaticResource Hairline}"
+                  CornerRadius="{StaticResource RadiusCard}"
+                  Padding="{StaticResource PadCard}"
+                  Visibility="{Binding HasAnyDevices, Converter={StaticResource BoolToVis}, ConverterParameter=invert}">
+            <TextBlock Text="No RGB devices detected. Plug in a supported USB HID controller or click Rescan Devices."
+                       Style="{StaticResource MutedText}" TextWrapping="Wrap" />
+          </Border>
+
+          <TextBlock Text="CONTROLLERS" Style="{StaticResource SectionLabelText}" Margin="{StaticResource GapBottomXs}"
+                     Visibility="{Binding HasControllers, Converter={StaticResource BoolToVis}}" />
+          <ItemsControl ItemsSource="{Binding Controllers}" ItemTemplate="{StaticResource DeviceCardTemplate}" Margin="{StaticResource GapBottomMd}">
+            <ItemsControl.ItemsPanel>
+              <ItemsPanelTemplate><UniformGrid Columns="2" /></ItemsPanelTemplate>
+            </ItemsControl.ItemsPanel>
+          </ItemsControl>
+
+          <TextBlock Text="PERIPHERALS &amp; HARDWARE" Style="{StaticResource SectionLabelText}" Margin="{StaticResource GapBottomXs}"
+                     Visibility="{Binding HasPeripherals, Converter={StaticResource BoolToVis}}" />
+          <ItemsControl ItemsSource="{Binding Peripherals}" ItemTemplate="{StaticResource DeviceCardTemplate}" Margin="{StaticResource GapBottomMd}">
+            <ItemsControl.ItemsPanel>
+              <ItemsPanelTemplate><UniformGrid Columns="2" /></ItemsPanelTemplate>
+            </ItemsControl.ItemsPanel>
+          </ItemsControl>
+
+          <TextBlock Text="BRIDGES" Style="{StaticResource SectionLabelText}" Margin="{StaticResource GapBottomXs}"
+                     Visibility="{Binding HasBridges, Converter={StaticResource BoolToVis}}" />
+          <ItemsControl ItemsSource="{Binding Bridges}" ItemTemplate="{StaticResource DeviceCardTemplate}">
+            <ItemsControl.ItemsPanel>
+              <ItemsPanelTemplate><UniformGrid Columns="2" /></ItemsPanelTemplate>
+            </ItemsControl.ItemsPanel>
+          </ItemsControl>
+        </StackPanel>
+      </ScrollViewer>
+
+      <!-- Right: Per-Device Zone Mapping & Hardware Settings Inspector -->
+      <Border Grid.Column="1"
+              Background="{StaticResource PanelBrush}"
+              BorderBrush="{StaticResource BorderBrush}"
+              BorderThickness="{StaticResource HairlineLeft}">
+        <ScrollViewer VerticalScrollBarVisibility="Auto">
+          <StackPanel Margin="{StaticResource PadLg}" Visibility="{Binding HasSelectedDevice, Converter={StaticResource BoolToVis}}">
+
+            <!-- Device Identity -->
+            <TextBlock Text="SELECTED DEVICE" Style="{StaticResource SectionLabelText}" Margin="{StaticResource GapBottomXs}" />
+            <TextBox Text="{Binding DeviceAlias, UpdateSourceTrigger=PropertyChanged}"
+                     AutomationProperties.Name="Device Alias"
+                     FontSize="16" FontWeight="SemiBold" Margin="{StaticResource GapBottomXs}" />
+            <TextBlock Text="{Binding DeviceSubtitle}" Style="{StaticResource MutedText}" TextWrapping="Wrap" Margin="{StaticResource GapBottomMd}" />
+
+            <CheckBox Content="Follow Global Sync"
+                      Style="{StaticResource FlatToggleSwitch}"
+                      IsChecked="{Binding DeviceSyncWithGlobal, Mode=TwoWay}"
+                      Margin="{StaticResource GapBottomMd}" />
+
+            <!-- Per-Zone Mapping List -->
+            <Grid Margin="{StaticResource GapBottomXs}">
+              <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+              </Grid.ColumnDefinitions>
+              <TextBlock Grid.Column="0" Text="ZONE MAPPING" Style="{StaticResource SectionLabelText}" />
+              <Button Grid.Column="1" Content="Reset Zones" Style="{StaticResource CompactButton}" Command="{Binding ResetZonesToDeviceCommand}" />
+            </Grid>
+
+            <Border Background="{StaticResource CanvasBrush}"
+                    BorderBrush="{StaticResource BorderBrush}"
+                    BorderThickness="{StaticResource Hairline}"
+                    CornerRadius="{StaticResource RadiusCard}"
+                    Margin="{StaticResource GapBottomMd}">
+              <ItemsControl ItemsSource="{Binding SelectedDeviceZones}">
+                <ItemsControl.ItemTemplate>
+                  <DataTemplate DataType="{x:Type vm:DeviceZoneItemViewModel}">
+                    <Border BorderBrush="{StaticResource BorderBrush}"
+                            BorderThickness="{StaticResource HairlineBottom}"
+                            Padding="{StaticResource PadRow}"
+                            Cursor="Hand"
+                            Focusable="True"
+                            AutomationProperties.Name="{Binding DisplayName}">
+                      <Border.InputBindings>
+                        <MouseBinding MouseAction="LeftClick"
+                                      Command="{Binding DataContext.SelectZoneCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                      CommandParameter="{Binding}" />
+                        <KeyBinding Key="Enter"
+                                    Command="{Binding DataContext.SelectZoneCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                    CommandParameter="{Binding}" />
+                        <KeyBinding Key="Space"
+                                    Command="{Binding DataContext.SelectZoneCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                    CommandParameter="{Binding}" />
+                      </Border.InputBindings>
+                      <Border.Style>
+                        <Style TargetType="Border">
+                          <Setter Property="Background" Value="{StaticResource TransparentBrush}" />
+                          <Style.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                              <Setter Property="Background" Value="{StaticResource ElevatedBrush}" />
+                            </Trigger>
+                            <DataTrigger Binding="{Binding IsSelected}" Value="True">
+                              <Setter Property="Background" Value="{StaticResource ElevatedBrush}" />
+                            </DataTrigger>
+                          </Style.Triggers>
+                        </Style>
+                      </Border.Style>
+                      <Grid>
+                        <Grid.ColumnDefinitions>
+                          <ColumnDefinition Width="Auto" />
+                          <ColumnDefinition Width="*" />
+                          <ColumnDefinition Width="Auto" />
+                          <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <Border Grid.Column="0" Width="14" Height="14" CornerRadius="{StaticResource RadiusSmall}"
+                                Background="{Binding LivePreviewHex, Converter={StaticResource HexToBrush}}"
+                                BorderBrush="{StaticResource BorderStrongBrush}" BorderThickness="{StaticResource Hairline}"
+                                Margin="{StaticResource GapRightSm}" />
+                        <StackPanel Grid.Column="1" Margin="{StaticResource GapRightSm}">
+                          <TextBlock Text="{Binding DisplayName}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+                          <TextBlock Text="{Binding LedSummary}" Style="{StaticResource MonoSmallText}" />
+                        </StackPanel>
+                        <TextBlock Grid.Column="2" Text="{Binding MappingLabel}" Style="{StaticResource MutedText}" Margin="{StaticResource GapRightSm}" />
+                        <CheckBox Grid.Column="3" Style="{StaticResource FlatToggleSwitch}"
+                                  IsChecked="{Binding Enabled, Mode=TwoWay}"
+                                  ToolTip="Enable or disable this zone"
+                                  AutomationProperties.Name="Enable Zone" />
+                      </Grid>
+                    </Border>
+                  </DataTemplate>
+                </ItemsControl.ItemTemplate>
+              </ItemsControl>
+            </Border>
+
+            <!-- Selected Zone Color Editor -->
+            <Border Background="{StaticResource CanvasBrush}"
+                    BorderBrush="{StaticResource BorderBrush}"
+                    BorderThickness="{StaticResource Hairline}"
+                    CornerRadius="{StaticResource RadiusCard}"
+                    Padding="{StaticResource PadMd}"
+                    Visibility="{Binding HasSelectedZone, Converter={StaticResource BoolToVis}}"
+                    Margin="{StaticResource GapBottomMd}">
+              <StackPanel>
+                <Grid Margin="{StaticResource GapBottomSm}">
+                  <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                  </Grid.ColumnDefinitions>
+                  <TextBlock Grid.Column="0" Text="{Binding ZoneEditorTitle}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+                  <CheckBox Grid.Column="1" Content="Custom" Style="{StaticResource FlatCheckBox}"
+                            IsChecked="{Binding ZoneUseCustomColor, Mode=TwoWay}" />
+                </Grid>
+
+                <controls:FlatColorPicker Height="124" ColorHex="{Binding ZoneColorHex, Mode=TwoWay}"
+                                          AutomationProperties.Name="Zone Color Picker"
+                                          Margin="{StaticResource GapBottomSm}" />
+
+                <Grid Margin="{StaticResource GapBottomSm}">
+                  <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="96" />
+                    <ColumnDefinition Width="*" />
+                  </Grid.ColumnDefinitions>
+                  <Border Grid.Column="0" Width="24" Height="24" CornerRadius="{StaticResource RadiusSmall}"
+                          Background="{Binding ZoneColorHex, Converter={StaticResource HexToBrush}}"
+                          BorderBrush="{StaticResource BorderStrongBrush}" BorderThickness="{StaticResource Hairline}"
+                          Margin="{StaticResource GapRightXs}" />
+                  <TextBox Grid.Column="1" Text="{Binding ZoneColorHex, UpdateSourceTrigger=PropertyChanged}"
+                           Style="{StaticResource MonoTextBox}"
+                           AutomationProperties.Name="Zone Hex Color"
+                           Margin="{StaticResource GapRightSm}" />
+                  <ItemsControl Grid.Column="2" ItemsSource="{Binding QuickSwatches}" HorizontalAlignment="Right">
+                    <ItemsControl.ItemsPanel>
+                      <ItemsPanelTemplate><StackPanel Orientation="Horizontal" VerticalAlignment="Center" /></ItemsPanelTemplate>
+                    </ItemsControl.ItemsPanel>
+                    <ItemsControl.ItemTemplate>
+                      <DataTemplate>
+                        <Button Width="18" Height="18" Margin="{StaticResource GapRightXs}"
+                                Style="{StaticResource SwatchButton}"
+                                Background="{Binding Converter={StaticResource HexToBrush}}"
+                                ToolTip="{Binding}"
+                                AutomationProperties.Name="{Binding}"
+                                Command="{Binding DataContext.ApplyZoneSwatchCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                CommandParameter="{Binding}" />
+                      </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                  </ItemsControl>
+                </Grid>
+
+                <Grid>
+                  <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="72" />
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="42" />
+                  </Grid.ColumnDefinitions>
+                  <TextBlock Grid.Column="0" Text="Brightness" Style="{StaticResource MutedText}" />
+                  <Slider Grid.Column="1" Minimum="0" Maximum="100" TickFrequency="1" IsSnapToTickEnabled="True"
+                          AutomationProperties.Name="Device Brightness"
+                          Value="{Binding DeviceBrightness, Mode=TwoWay}" />
+                  <TextBlock Grid.Column="2" Text="{Binding DeviceBrightness, StringFormat={}{0:0}%}" Style="{StaticResource MonoSmallText}" HorizontalAlignment="Right" />
+                </Grid>
+              </StackPanel>
+            </Border>
+
+            <!-- Hardware-Specific Controls (Slider, Select, Toggle, Numeric, ActionButton) -->
+            <StackPanel Visibility="{Binding HasModuleControls, Converter={StaticResource BoolToVis}}" Margin="{StaticResource GapBottomMd}">
+              <TextBlock Text="HARDWARE CONFIGURATION" Style="{StaticResource SectionLabelText}" Margin="{StaticResource GapBottomSm}" />
+              <ItemsControl ItemsSource="{Binding SelectedModuleControls}">
+                <ItemsControl.ItemTemplate>
+                  <DataTemplate DataType="{x:Type vm:ModuleControlItemViewModel}">
+                    <StackPanel Margin="{StaticResource GapBottomSm}">
+                      <TextBlock Text="{Binding Descriptor.Label}" Style="{StaticResource SecondaryText}"
+                                 Visibility="{Binding ShowHeaderLabel, Converter={StaticResource BoolToVis}}"
+                                 Margin="{StaticResource GapBottomXs}" />
+                      <Grid Visibility="{Binding IsSlider, Converter={StaticResource BoolToVis}}">
+                        <Grid.ColumnDefinitions>
+                          <ColumnDefinition Width="*" />
+                          <ColumnDefinition Width="64" />
+                        </Grid.ColumnDefinitions>
+                        <Slider Grid.Column="0"
+                                Minimum="{Binding Descriptor.Min}"
+                                Maximum="{Binding Descriptor.Max}"
+                                SmallChange="{Binding Descriptor.Step}"
+                                TickFrequency="{Binding Descriptor.Step}"
+                                IsSnapToTickEnabled="True"
+                                AutomationProperties.Name="{Binding Descriptor.Label}"
+                                Value="{Binding NumericValue, Mode=TwoWay}" />
+                        <TextBlock Grid.Column="1" Text="{Binding FormattedValue}" Style="{StaticResource MonoSmallText}" HorizontalAlignment="Right" />
+                      </Grid>
+                      <ComboBox ItemsSource="{Binding Descriptor.Options}" DisplayMemberPath="Label" SelectedValuePath="Value"
+                                SelectedValue="{Binding Value, Mode=TwoWay}"
+                                AutomationProperties.Name="{Binding Descriptor.Label}"
+                                Visibility="{Binding IsSelect, Converter={StaticResource BoolToVis}}" />
+                      <CheckBox Style="{StaticResource FlatToggleSwitch}"
+                                IsChecked="{Binding BoolValue, Mode=TwoWay}"
+                                AutomationProperties.Name="{Binding Descriptor.Label}"
+                                Visibility="{Binding IsToggle, Converter={StaticResource BoolToVis}}" />
+                      <TextBox Text="{Binding NumericValue, UpdateSourceTrigger=LostFocus, StringFormat=0.##}"
+                               Style="{StaticResource MonoTextBox}"
+                               AutomationProperties.Name="{Binding Descriptor.Label}"
+                               Visibility="{Binding IsNumeric, Converter={StaticResource BoolToVis}}" />
+                      <Button Content="{Binding Descriptor.Label}" ToolTip="{Binding Descriptor.ActionHint}"
+                              Command="{Binding TriggerActionCommand}" Style="{StaticResource CompactButton}"
+                              HorizontalAlignment="Left"
+                              Visibility="{Binding IsAction, Converter={StaticResource BoolToVis}}" />
+                    </StackPanel>
+                  </DataTemplate>
+                </ItemsControl.ItemTemplate>
+              </ItemsControl>
+            </StackPanel>
+
+            <!-- Output & Onboard Memory Footer -->
+            <TextBlock Text="DEVICE OUTPUT &amp; ONBOARD ROM" Style="{StaticResource SectionLabelText}" Margin="{StaticResource GapBottomXs}" />
+            <TextBlock Text="{Binding DeviceHardwareSaveNote}" Style="{StaticResource MutedText}" TextWrapping="Wrap" Margin="{StaticResource GapBottomSm}" />
+            <UniformGrid Rows="1" Columns="2">
+              <Button Content="Apply Live"
+                      Style="{StaticResource AccentButton}"
+                      Command="{Binding ApplySelectedDeviceCommand}"
+                      Margin="{StaticResource GapRightXs}" />
+              <Button Content="Write to ROM"
+                      Style="{StaticResource RomWriteButton}"
+                      IsEnabled="{Binding DeviceSupportsHardwareSave}"
+                      Command="{Binding SaveSelectedDeviceToHardwareCommand}" />
+            </UniformGrid>
+
+            <TextBlock Text="{Binding DeviceStatusNotice}" Style="{StaticResource SecondaryText}" TextWrapping="Wrap" Margin="{StaticResource GapTopSm}" />
+          </StackPanel>
+        </ScrollViewer>
+      </Border>
+    </Grid>
+  </Grid>
+</UserControl>

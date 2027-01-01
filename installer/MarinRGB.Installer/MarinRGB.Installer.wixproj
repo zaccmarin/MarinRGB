@@ -1,0 +1,16 @@
+<Project Sdk="WixToolset.Sdk/6.0.2">
+  <PropertyGroup>
+    <MarinRgbVersion Condition="'$(MarinRgbVersion)' == ''">$(VersionPrefix)</MarinRgbVersion>
+    <MarinRgbVersion Condition="'$(MarinRgbVersion)' == ''">1.0.8</MarinRgbVersion>
+    <OutputName>MarinRGB-$(MarinRgbVersion)-x64</OutputName>
+    <InstallerPlatform>x64</InstallerPlatform>
+    <StageDir Condition="'$(StageDir)' == ''">$(MSBuildThisFileDirectory)..\..\dist\stage</StageDir>
+    <DefineConstants>StageDir=$(StageDir);ProductVersion=$(MarinRgbVersion)</DefineConstants>
+    <!-- ICE61 is expected when MajorUpgrade intentionally sets AllowSameVersionUpgrades="yes" -->
+    <SuppressIces>ICE61</SuppressIces>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="WixToolset.Util.wixext" Version="6.0.2" />
+    <PackageReference Include="WixToolset.UI.wixext" Version="6.0.2" />
+  </ItemGroup>
+</Project>

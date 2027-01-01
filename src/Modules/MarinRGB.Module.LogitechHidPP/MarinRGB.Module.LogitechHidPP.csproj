@@ -1,0 +1,11 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <RootNamespace>MarinRGB.Module.LogitechHidPP</RootNamespace>
+    <AssemblyName>MarinRGB.Module.LogitechHidPP</AssemblyName>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\..\MarinRGB.Abstractions\MarinRGB.Abstractions.csproj" />
+    <None Update="module.json" CopyToOutputDirectory="Never" CopyToPublishDirectory="Never" />
+  </ItemGroup>
+</Project>

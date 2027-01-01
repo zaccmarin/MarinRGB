@@ -1,0 +1,36 @@
+<Project Sdk="Microsoft.NET.Sdk.Worker">
+  <PropertyGroup>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <OutputType>Exe</OutputType>
+    <RootNamespace>MarinRGB.Service</RootNamespace>
+    <AssemblyName>MarinRGB.Service</AssemblyName>
+    <ApplicationIcon>..\MarinRGB.App\Assets\MarinRGB.ico</ApplicationIcon>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\MarinRGB.Abstractions\MarinRGB.Abstractions.csproj" />
+    <ProjectReference Include="..\MarinRGB.Core\MarinRGB.Core.csproj" />
+    <ProjectReference Include="..\MarinRGB.Infrastructure.Hid\MarinRGB.Infrastructure.Hid.csproj" />
+    <ProjectReference Include="..\Modules\MarinRGB.Module.BuiltInEffects\MarinRGB.Module.BuiltInEffects.csproj" />
+    <ProjectReference Include="..\Modules\MarinRGB.Module.AsusAura\MarinRGB.Module.AsusAura.csproj" />
+    <ProjectReference Include="..\Modules\MarinRGB.Module.CorsairNodePro\MarinRGB.Module.CorsairNodePro.csproj" />
+    <ProjectReference Include="..\Modules\MarinRGB.Module.LogitechHidPP\MarinRGB.Module.LogitechHidPP.csproj" />
+    <ProjectReference Include="..\Modules\MarinRGB.Module.HyperXQuadCast\MarinRGB.Module.HyperXQuadCast.csproj" />
+    <ProjectReference Include="..\Modules\MarinRGB.Module.RazerChroma\MarinRGB.Module.RazerChroma.csproj" />
+    <ProjectReference Include="..\Modules\MarinRGB.Module.RadeonLed\MarinRGB.Module.RadeonLed.csproj" />
+    <ProjectReference Include="..\Modules\MarinRGB.Module.LibreHardwareMonitor\MarinRGB.Module.LibreHardwareMonitor.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Extensions.Hosting" Version="10.0.16" />
+    <PackageReference Include="Microsoft.Extensions.Hosting.WindowsServices" Version="10.0.16" />
+  </ItemGroup>
+  <ItemGroup>
+    <Content Include="..\Modules\MarinRGB.Module.BuiltInEffects\module.json" Link="modules\builtin-effects\module.json" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="..\Modules\MarinRGB.Module.AsusAura\module.json" Link="modules\asus-aura\module.json" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="..\Modules\MarinRGB.Module.CorsairNodePro\module.json" Link="modules\corsair-node-pro\module.json" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="..\Modules\MarinRGB.Module.LogitechHidPP\module.json" Link="modules\logitech-hidpp\module.json" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="..\Modules\MarinRGB.Module.HyperXQuadCast\module.json" Link="modules\hyperx-quadcast\module.json" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="..\Modules\MarinRGB.Module.RazerChroma\module.json" Link="modules\razer-chroma\module.json" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="..\Modules\MarinRGB.Module.RadeonLed\module.json" Link="modules\radeon-led\module.json" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="..\Modules\MarinRGB.Module.LibreHardwareMonitor\module.json" Link="modules\libre-hardware-monitor\module.json" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>

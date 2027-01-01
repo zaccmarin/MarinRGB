@@ -1,0 +1,28 @@
+{
+  "id": "logitech-hidpp",
+  "name": "Logitech LIGHTSPEED HID++ 2.0",
+  "version": "1.0.0",
+  "minAbstractionsVersion": "1.0.0",
+  "category": "RgbDevice",
+  "lifecycleMode": "RuntimeToggleable",
+  "assemblyName": "MarinRGB.Module.LogitechHidPP",
+  "entryType": "MarinRGB.Module.LogitechHidPP.LogitechHidPPModule",
+  "description": "Direct HID++ 2.0 wireless receiver driver for Logitech PRO X TKL (046D:C547) supporting live RGB and onboard lighting persistence.",
+  "capabilities": {
+    "supportsDirectStreaming": true,
+    "supportsHardwareSave": true,
+    "keepAliveIntervalMs": null,
+    "maxFrameRateHz": 8,
+    "deviceCategory": "Peripheral",
+    "deviceRoleNote": "LIGHTSPEED Wireless Dongle · 046D:C547",
+    "hardwareSaveNote": "Commits static RGB effect to onboard slot via HID++ 0x8071 / 0x8100."
+  },
+  "safetyLimits": {
+    "minWriteIntervalMs": 120,
+    "maxConsecutiveErrorsBeforeTrip": 3,
+    "busLockScope": "ProcessLocal"
+  },
+  "defaultFeatureFlags": {
+    "enabled": true
+  }
+}

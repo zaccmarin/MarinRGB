@@ -1,0 +1,19 @@
+{
+  "id": "builtin-effects",
+  "name": "Built-In Lighting Effects",
+  "version": "1.0.0",
+  "minAbstractionsVersion": "1.0.0",
+  "category": "EffectPack",
+  "lifecycleMode": "RuntimeToggleable",
+  "assemblyName": "MarinRGB.Module.BuiltInEffects",
+  "entryType": "MarinRGB.Module.BuiltInEffects.BuiltInEffectsModule",
+  "description": "Core minimalist lighting effects: Static, Breathing, Temp-Reactive, Smooth Gradient, Rainbow, and Off.",
+  "safetyLimits": {
+    "minWriteIntervalMs": 0,
+    "maxConsecutiveErrorsBeforeTrip": 3,
+    "busLockScope": "None"
+  },
+  "defaultFeatureFlags": {
+    "enabled": true
+  }
+}

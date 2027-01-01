@@ -1,0 +1,21 @@
+{
+  "id": "libre-hardware-monitor",
+  "name": "LibreHardwareMonitor (PawnIO)",
+  "version": "1.0.0",
+  "minAbstractionsVersion": "1.0.0",
+  "category": "CoolingTelemetry",
+  "lifecycleMode": "RestartRequired",
+  "assemblyName": "MarinRGB.Module.LibreHardwareMonitor",
+  "entryType": "MarinRGB.Module.LibreHardwareMonitor.LibreHardwareMonitorModule",
+  "description": "HVCI-compatible temperature telemetry and NCT6798D PWM fan control using LibreHardwareMonitorLib 0.9.6 + PawnIO.",
+  "safetyLimits": {
+    "minWriteIntervalMs": 250,
+    "maxConsecutiveErrorsBeforeTrip": 3,
+    "busLockScope": "GlobalNamedMutex",
+    "globalMutexName": "Global\\Access_ISABUS.HTP.Method",
+    "minFanDutyFloorPercent": 20.0
+  },
+  "defaultFeatureFlags": {
+    "enabled": true
+  }
+}

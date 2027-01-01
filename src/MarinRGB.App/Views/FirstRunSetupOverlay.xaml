@@ -1,0 +1,208 @@
+<UserControl x:Class="MarinRGB.App.Views.FirstRunSetupOverlay"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="clr-namespace:MarinRGB.App.ViewModels"
+             Visibility="{Binding IsVisible, Converter={StaticResource BoolToVis}}">
+  <Grid Background="{StaticResource ModalBackdropBrush}"
+        KeyboardNavigation.TabNavigation="Cycle"
+        KeyboardNavigation.ControlTabNavigation="Cycle">
+    <Border x:Name="ModalDialogBorder"
+            Width="660"
+            MaxHeight="640"
+            Background="{StaticResource PanelBrush}"
+            BorderBrush="{StaticResource AccentBrush}"
+            BorderThickness="{StaticResource Hairline}"
+            CornerRadius="{StaticResource RadiusCard}"
+            VerticalAlignment="Center"
+            HorizontalAlignment="Center"
+            Focusable="True">
+      <Grid>
+        <Grid.RowDefinitions>
+          <RowDefinition Height="Auto" />
+          <RowDefinition Height="*" />
+          <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+
+        <!-- Modal Header (top-only rounded corners) -->
+        <Border Grid.Row="0"
+                Background="{StaticResource ElevatedBrush}"
+                BorderBrush="{StaticResource BorderBrush}"
+                BorderThickness="{StaticResource HairlineBottom}"
+                CornerRadius="{StaticResource RadiusCardTop}"
+                Padding="{StaticResource PadHeader}">
+          <Grid>
+            <Grid.ColumnDefinitions>
+              <ColumnDefinition Width="*" />
+              <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+            <StackPanel Grid.Column="0">
+              <TextBlock Text="MARINRGB FIRST-TIME SETUP" Style="{StaticResource SectionLabelText}" Margin="{StaticResource GapBottomXs}" />
+              <TextBlock Text="Hardware Verification &amp; Color Sync" Style="{StaticResource ViewTitleText}" />
+            </StackPanel>
+            <TextBlock Grid.Column="1" Text="{Binding CurrentStep, StringFormat=Step {0} of 3}" Style="{StaticResource MonoValueText}" Foreground="{StaticResource AccentBrush}" />
+          </Grid>
+        </Border>
+
+        <!-- Modal Body -->
+        <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto">
+          <StackPanel Margin="{StaticResource PadLg}">
+
+            <!-- STEP 1: Hardware Detection Summary -->
+            <StackPanel Visibility="{Binding IsStep1, Converter={StaticResource BoolToVis}}">
+              <TextBlock Text="{Binding DetectionSummaryText}" FontSize="{StaticResource FontSizeSubheading}" FontWeight="SemiBold" TextWrapping="Wrap" Margin="{StaticResource GapBottomSm}" />
+              <TextBlock Text="Review your detected hardware below before running a uniform color test so you know every controller and peripheral is online."
+                         Style="{StaticResource SecondaryText}" TextWrapping="Wrap" Margin="{StaticResource GapBottomMd}" />
+
+              <Border Background="{StaticResource CanvasBrush}"
+                      BorderBrush="{StaticResource StatusWarnBrush}"
+                      BorderThickness="{StaticResource Hairline}"
+                      CornerRadius="{StaticResource RadiusTight}"
+                      Padding="{StaticResource PadMd}"
+                      Visibility="{Binding ConflictWarningText, Converter={StaticResource NotEmptyToVis}}"
+                      Margin="{StaticResource GapBottomMd}">
+                <TextBlock Text="{Binding ConflictWarningText}" Style="{StaticResource FaultText}" TextWrapping="Wrap" />
+              </Border>
+
+              <Border Background="{StaticResource CanvasBrush}"
+                      BorderBrush="{StaticResource BorderBrush}"
+                      BorderThickness="{StaticResource Hairline}"
+                      CornerRadius="{StaticResource RadiusTight}"
+                      Margin="{StaticResource GapBottomSm}">
+                <ItemsControl ItemsSource="{Binding DetectedDevices}">
+                  <ItemsControl.ItemTemplate>
+                    <DataTemplate DataType="{x:Type vm:SetupDeviceCheckItem}">
+                      <Border BorderBrush="{StaticResource BorderBrush}" BorderThickness="{StaticResource HairlineBottom}" Padding="{StaticResource PadRow}">
+                        <Grid>
+                          <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                          </Grid.ColumnDefinitions>
+                          <Path Grid.Column="0" Width="20" Height="20" Stretch="Uniform"
+                                Data="{Binding DeviceId, Converter={StaticResource DeviceIcon}}"
+                                Fill="{StaticResource AccentBrush}"
+                                Margin="{StaticResource GapRightMd}" />
+                          <StackPanel Grid.Column="1">
+                            <TextBlock Text="{Binding DisplayName}" FontWeight="SemiBold" />
+                            <TextBlock Text="{Binding Subtitle}" Style="{StaticResource MutedText}" />
+                          </StackPanel>
+                          <Border Grid.Column="2" Background="{StaticResource PanelBrush}" BorderBrush="{StaticResource BorderBrush}" BorderThickness="{StaticResource Hairline}"
+                                  CornerRadius="{StaticResource RadiusPill}" Padding="{StaticResource PadBadge}"
+                                  Visibility="{Binding SupportsHardwareSave, Converter={StaticResource BoolToVis}}">
+                            <TextBlock Text="ROM Save" Style="{StaticResource MonoSmallText}" />
+                          </Border>
+                        </Grid>
+                      </Border>
+                    </DataTemplate>
+                  </ItemsControl.ItemTemplate>
+                </ItemsControl>
+              </Border>
+
+              <Button Content="Rescan Devices" Style="{StaticResource CompactButton}" Command="{Binding RescanCommand}" HorizontalAlignment="Left" />
+            </StackPanel>
+
+            <!-- STEP 2: Uniform Red Sync Test -->
+            <StackPanel Visibility="{Binding IsStep2, Converter={StaticResource BoolToVis}}">
+              <TextBlock Text="Confirm All Devices Match One Color" FontSize="{StaticResource FontSizeSubheading}" FontWeight="SemiBold" Margin="{StaticResource GapBottomXs}" />
+              <TextBlock Text="Click the button below to set every detected device to bright Red at 100% brightness. Look across your case, keyboard, microphone, GPU, and mousepad — all of them should turn the exact same color."
+                         Style="{StaticResource SecondaryText}" TextWrapping="Wrap" Margin="{StaticResource GapBottomMd}" />
+
+              <Border Height="22"
+                      CornerRadius="{StaticResource RadiusTight}"
+                      BorderBrush="{StaticResource BorderStrongBrush}"
+                      BorderThickness="{StaticResource Hairline}"
+                      Background="{Binding ActiveTestColorHex, Converter={StaticResource HexToBrush}}"
+                      Margin="{StaticResource GapBottomMd}" />
+
+              <StackPanel Orientation="Horizontal" Margin="{StaticResource GapBottomMd}">
+                <Button Content="Set All Devices to Red"
+                        Background="{StaticResource TestRedSubtleBrush}"
+                        BorderBrush="{StaticResource TestRedBrush}"
+                        Foreground="{StaticResource TextPrimaryBrush}"
+                        FontWeight="SemiBold"
+                        Command="{Binding ApplyUniformTestColorCommand}"
+                        CommandParameter="red"
+                        Margin="{StaticResource GapRightSm}" />
+                <Button Content="Test Gold" Style="{StaticResource AccentButton}"
+                        Command="{Binding ApplyUniformTestColorCommand}"
+                        CommandParameter="gold"
+                        Margin="{StaticResource GapRightSm}" />
+                <Button Content="Test Cyan"
+                        Command="{Binding ApplyUniformTestColorCommand}"
+                        CommandParameter="cyan"
+                        Margin="{StaticResource GapRightSm}" />
+                <Button Content="Test White"
+                        Command="{Binding ApplyUniformTestColorCommand}"
+                        CommandParameter="white" />
+              </StackPanel>
+
+              <Border Background="{StaticResource CanvasBrush}"
+                      BorderBrush="{StaticResource BorderBrush}"
+                      BorderThickness="{StaticResource Hairline}"
+                      CornerRadius="{StaticResource RadiusTight}"
+                      Margin="{StaticResource GapBottomSm}">
+                <ItemsControl ItemsSource="{Binding DetectedDevices}">
+                  <ItemsControl.ItemTemplate>
+                    <DataTemplate DataType="{x:Type vm:SetupDeviceCheckItem}">
+                      <Border BorderBrush="{StaticResource BorderBrush}" BorderThickness="{StaticResource HairlineBottom}" Padding="{StaticResource PadRow}">
+                        <CheckBox Style="{StaticResource FlatCheckBox}" IsChecked="{Binding Verified, Mode=TwoWay}">
+                          <StackPanel Orientation="Horizontal">
+                            <TextBlock Text="{Binding DisplayName}" FontWeight="SemiBold" Margin="{StaticResource GapRightSm}" />
+                            <TextBlock Text="matches test color" Style="{StaticResource MutedText}" />
+                          </StackPanel>
+                        </CheckBox>
+                      </Border>
+                    </DataTemplate>
+                  </ItemsControl.ItemTemplate>
+                </ItemsControl>
+              </Border>
+
+              <TextBlock Text="Tip: If only part of your Corsair fans light up, open Devices → Corsair Lighting Node Pro and pick your fan preset or click Identify."
+                         Style="{StaticResource MutedText}" TextWrapping="Wrap" />
+            </StackPanel>
+
+            <!-- STEP 3: Hardware Persistence & Finish -->
+            <StackPanel Visibility="{Binding IsStep3, Converter={StaticResource BoolToVis}}">
+              <TextBlock Text="Save Boot Fallback &amp; Finish" FontSize="{StaticResource FontSizeSubheading}" FontWeight="SemiBold" Margin="{StaticResource GapBottomXs}" />
+              <TextBlock Text="You can write your current static color directly into onboard memory on supported devices (ASUS Aura, Corsair Node Pro, Logitech PRO X TKL, HyperX QuadCast S, Radeon LED) so your rig boots straight into that color. When installed via the MSI, MarinRGB Hardware Service also applies software-only devices (Razer Goliathus) and fan curves automatically at boot."
+                         Style="{StaticResource SecondaryText}" TextWrapping="Wrap" Margin="{StaticResource GapBottomMd}" />
+
+              <Button Content="Write All to ROM"
+                      Style="{StaticResource RomWriteButton}"
+                      Command="{Binding SaveHardwareFallbackCommand}"
+                      HorizontalAlignment="Left"
+                      Margin="{StaticResource GapBottomMd}" />
+            </StackPanel>
+
+            <TextBlock Text="{Binding StepStatusText}" Style="{StaticResource SecondaryText}" TextWrapping="Wrap" Margin="{StaticResource GapTopSm}" />
+          </StackPanel>
+        </ScrollViewer>
+
+        <!-- Modal Footer (bottom-only rounded corners) -->
+        <Border Grid.Row="2"
+                Background="{StaticResource ElevatedBrush}"
+                BorderBrush="{StaticResource BorderBrush}"
+                BorderThickness="{StaticResource HairlineTop}"
+                CornerRadius="{StaticResource RadiusCardBottom}"
+                Padding="{StaticResource PadHeader}">
+          <Grid>
+            <Grid.ColumnDefinitions>
+              <ColumnDefinition Width="Auto" />
+              <ColumnDefinition Width="*" />
+              <ColumnDefinition Width="Auto" />
+              <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+            <Button Grid.Column="0" Content="Skip" Style="{StaticResource CompactButton}" Command="{Binding SkipCommand}" />
+            <Button Grid.Column="2" Content="Back" Command="{Binding PreviousStepCommand}"
+                    Visibility="{Binding CanGoBack, Converter={StaticResource BoolToVis}}"
+                    Margin="{StaticResource GapRightSm}" />
+            <Button Grid.Column="3" Content="Next" Style="{StaticResource AccentButton}" Command="{Binding NextStepCommand}"
+                    Visibility="{Binding CanGoNext, Converter={StaticResource BoolToVis}}" />
+            <Button Grid.Column="3" Content="Finish Setup" Style="{StaticResource AccentButton}" Command="{Binding FinishCommand}"
+                    Visibility="{Binding IsStep3, Converter={StaticResource BoolToVis}}" />
+          </Grid>
+        </Border>
+      </Grid>
+    </Border>
+  </Grid>
+</UserControl>

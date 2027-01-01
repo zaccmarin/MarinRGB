@@ -1,0 +1,28 @@
+{
+  "id": "razer-chroma",
+  "name": "Razer Chroma (Goliathus Extended)",
+  "version": "1.0.0",
+  "minAbstractionsVersion": "1.0.0",
+  "category": "RgbDevice",
+  "lifecycleMode": "RuntimeToggleable",
+  "assemblyName": "MarinRGB.Module.RazerChroma",
+  "entryType": "MarinRGB.Module.RazerChroma.RazerChromaModule",
+  "description": "Direct 90-byte HID Feature Report driver for Razer Goliathus Extended Chroma (1532:0C02). Hardware has no onboard lighting flash.",
+  "capabilities": {
+    "supportsDirectStreaming": true,
+    "supportsHardwareSave": false,
+    "keepAliveIntervalMs": null,
+    "maxFrameRateHz": 20,
+    "deviceCategory": "Peripheral",
+    "deviceRoleNote": "Software-Only · Re-applied at Logon",
+    "hardwareSaveNote": "Not supported by hardware (no onboard lighting memory). Re-applied automatically at Windows logon."
+  },
+  "safetyLimits": {
+    "minWriteIntervalMs": 30,
+    "maxConsecutiveErrorsBeforeTrip": 3,
+    "busLockScope": "ProcessLocal"
+  },
+  "defaultFeatureFlags": {
+    "enabled": true
+  }
+}

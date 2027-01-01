@@ -1,0 +1,264 @@
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Input;
+using System.Windows.Media;
+using System.Windows.Shapes;
+using MarinRGB.Abstractions.Models;
+
+namespace MarinRGB.App.Controls;
+
+/// <summary>
+/// GPU-accelerated flat HSV color square + hue bar control emitting true RGB hex strings.
+/// Zero bitmap allocations on hue drag and supports keyboard arrow-key navigation.
+/// </summary>
+public sealed class FlatColorPicker : UserControl
+{
+    private static readonly LinearGradientBrush SaturationOverlayBrush = CreateSaturationOverlay();
+    private static readonly LinearGradientBrush ValueOverlayBrush = CreateValueOverlay();
+    private static readonly LinearGradientBrush HueSpectrumBrush = CreateHueSpectrum();
+
+    private readonly Grid _svSurface;
+    private readonly SolidColorBrush _hueBaseBrush = new(Color.FromRgb(0xFF, 0xB8, 0x00));
+    private readonly Border _hueSurface;
+    private readonly Ellipse _svMarker;
+    private readonly Border _hueMarker;
+    private bool _draggingSv;
+    private bool _draggingHue;
+    private bool _updatingFromHex;
+    private double _hue = 42.0;
+    private double _sat = 0.72;
+    private double _val = 0.83;
+
+    public static readonly DependencyProperty ColorHexProperty = DependencyProperty.Register(
+        nameof(ColorHex), typeof(string), typeof(FlatColorPicker),
+        new FrameworkPropertyMetadata("#D4A73A", FrameworkPropertyMetadataOptions.BindsTwoWayByDefault, OnColorHexChanged));
+
+    public string ColorHex
+    {
+        get => (string)GetValue(ColorHexProperty);
+        set => SetValue(ColorHexProperty, value);
+    }
+
+    public FlatColorPicker()
+    {
+        Focusable = true;
+
+        var grid = new Grid { MinHeight = 96 };
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(10) });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(20) });
+
+        _svMarker = new Ellipse
+        {
+            Width = 10,
+            Height = 10,
+            Stroke = Brushes.White,
+            StrokeThickness = 1.5,
+            IsHitTestVisible = false
+        };
+        var svOverlay = new Canvas { IsHitTestVisible = false };
+        svOverlay.Children.Add(_svMarker);
+
+        // GPU-composited exact HSV saturation/value surface: Base Hue -> White-to-Transparent X -> Transparent-to-Black Y.
+        _svSurface = new Grid { Cursor = Cursors.Cross, ClipToBounds = true, Background = _hueBaseBrush };
+        _svSurface.Children.Add(new Rectangle { Fill = SaturationOverlayBrush, IsHitTestVisible = false });
+        _svSurface.Children.Add(new Rectangle { Fill = ValueOverlayBrush, IsHitTestVisible = false });
+        _svSurface.Children.Add(svOverlay);
+
+        var svBorder = new Border
+        {
+            BorderBrush = TryFindResource("BorderBrush") as Brush ?? Brushes.Gray,
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(2),
+            Child = _svSurface
+        };
+
+        _svSurface.MouseLeftButtonDown += (_, e) =>
+        {
+            Focus();
+            _draggingSv = true;
+            _svSurface.CaptureMouse();
+            UpdateSv(e.GetPosition(_svSurface));
+        };
+        _svSurface.MouseMove += (_, e) => { if (_draggingSv) UpdateSv(e.GetPosition(_svSurface)); };
+        _svSurface.MouseLeftButtonUp += (_, _) => { _draggingSv = false; _svSurface.ReleaseMouseCapture(); };
+
+        _hueMarker = new Border
+        {
+            Height = 3,
+            Background = Brushes.White,
+            BorderBrush = Brushes.Black,
+            BorderThickness = new Thickness(0.5),
+            VerticalAlignment = VerticalAlignment.Top,
+            IsHitTestVisible = false
+        };
+        _hueSurface = new Border { Background = HueSpectrumBrush, Cursor = Cursors.SizeNS };
+        var hueGrid = new Grid();
+        hueGrid.Children.Add(_hueSurface);
+        hueGrid.Children.Add(_hueMarker);
+
+        var hueBorder = new Border
+        {
+            BorderBrush = TryFindResource("BorderBrush") as Brush ?? Brushes.Gray,
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(2),
+            Child = hueGrid
+        };
+        Grid.SetColumn(hueBorder, 2);
+
+        _hueSurface.MouseLeftButtonDown += (_, e) =>
+        {
+            Focus();
+            _draggingHue = true;
+            _hueSurface.CaptureMouse();
+            UpdateHue(e.GetPosition(_hueSurface));
+        };
+        _hueSurface.MouseMove += (_, e) => { if (_draggingHue) UpdateHue(e.GetPosition(_hueSurface)); };
+        _hueSurface.MouseLeftButtonUp += (_, _) => { _draggingHue = false; _hueSurface.ReleaseMouseCapture(); };
+
+        grid.Children.Add(svBorder);
+        grid.Children.Add(hueBorder);
+        Content = grid;
+
+        UpdateHueBrush();
+        Loaded += (_, _) => UpdateMarkers();
+        SizeChanged += (_, _) => UpdateMarkers();
+    }
+
+    protected override void OnKeyDown(KeyEventArgs e)
+    {
+        base.OnKeyDown(e);
+        const double svStep = 0.02;
+        const double hueStep = 5.0;
+        var shift = (Keyboard.Modifiers & ModifierKeys.Shift) != 0;
+
+        switch (e.Key)
+        {
+            case Key.Left:
+                _sat = Math.Clamp(_sat - svStep, 0, 1);
+                EmitAndRefresh();
+                e.Handled = true;
+                break;
+            case Key.Right:
+                _sat = Math.Clamp(_sat + svStep, 0, 1);
+                EmitAndRefresh();
+                e.Handled = true;
+                break;
+            case Key.Up when shift:
+                _hue = (_hue - hueStep + 360.0) % 360.0;
+                UpdateHueBrush();
+                EmitAndRefresh();
+                e.Handled = true;
+                break;
+            case Key.Down when shift:
+                _hue = (_hue + hueStep) % 360.0;
+                UpdateHueBrush();
+                EmitAndRefresh();
+                e.Handled = true;
+                break;
+            case Key.Up:
+                _val = Math.Clamp(_val + svStep, 0, 1);
+                EmitAndRefresh();
+                e.Handled = true;
+                break;
+            case Key.Down:
+                _val = Math.Clamp(_val - svStep, 0, 1);
+                EmitAndRefresh();
+                e.Handled = true;
+                break;
+        }
+    }
+
+    private void EmitAndRefresh()
+    {
+        EmitHex();
+        UpdateMarkers();
+    }
+
+    private static void OnColorHexChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
+    {
+        var picker = (FlatColorPicker)d;
+        if (picker._updatingFromHex) return;
+        if (e.NewValue is string hex && RgbColor.TryParseHex(hex, out var c))
+        {
+            var (h, s, v) = c.ToHsv();
+            if (s > 0.01) picker._hue = h;
+            picker._sat = s;
+            picker._val = v;
+            picker.UpdateHueBrush();
+            picker.UpdateMarkers();
+        }
+    }
+
+    private void UpdateSv(Point p)
+    {
+        if (_svSurface.ActualWidth <= 0 || _svSurface.ActualHeight <= 0) return;
+        _sat = Math.Clamp(p.X / _svSurface.ActualWidth, 0, 1);
+        _val = Math.Clamp(1.0 - (p.Y / _svSurface.ActualHeight), 0, 1);
+        EmitHex();
+        UpdateMarkers();
+    }
+
+    private void UpdateHue(Point p)
+    {
+        if (_hueSurface.ActualHeight <= 0) return;
+        _hue = Math.Clamp((p.Y / _hueSurface.ActualHeight) * 360.0, 0, 359.9);
+        UpdateHueBrush();
+        EmitHex();
+        UpdateMarkers();
+    }
+
+    private void EmitHex()
+    {
+        _updatingFromHex = true;
+        ColorHex = RgbColor.FromHsv(_hue, _sat, _val).ToHex();
+        _updatingFromHex = false;
+    }
+
+    private void UpdateHueBrush()
+    {
+        var pure = RgbColor.FromHsv(_hue, 1.0, 1.0);
+        _hueBaseBrush.Color = Color.FromRgb(pure.R, pure.G, pure.B);
+    }
+
+    private void UpdateMarkers()
+    {
+        if (_svSurface.ActualWidth > 0 && _svSurface.ActualHeight > 0)
+        {
+            Canvas.SetLeft(_svMarker, _sat * _svSurface.ActualWidth - 5);
+            Canvas.SetTop(_svMarker, (1.0 - _val) * _svSurface.ActualHeight - 5);
+        }
+        if (_hueSurface.ActualHeight > 0)
+        {
+            _hueMarker.Margin = new Thickness(0, Math.Clamp((_hue / 360.0) * _hueSurface.ActualHeight - 1.5, 0, Math.Max(0, _hueSurface.ActualHeight - 3)), 0, 0);
+        }
+    }
+
+    private static LinearGradientBrush CreateSaturationOverlay()
+    {
+        var brush = new LinearGradientBrush(Colors.White, Color.FromArgb(0, 255, 255, 255), new Point(0, 0), new Point(1, 0));
+        brush.Freeze();
+        return brush;
+    }
+
+    private static LinearGradientBrush CreateValueOverlay()
+    {
+        var brush = new LinearGradientBrush(Color.FromArgb(0, 0, 0, 0), Colors.Black, new Point(0, 0), new Point(0, 1));
+        brush.Freeze();
+        return brush;
+    }
+
+    private static LinearGradientBrush CreateHueSpectrum()
+    {
+        var brush = new LinearGradientBrush { StartPoint = new Point(0, 0), EndPoint = new Point(0, 1) };
+        brush.GradientStops.Add(new GradientStop(Color.FromRgb(255, 0, 0), 0.0 / 6.0));
+        brush.GradientStops.Add(new GradientStop(Color.FromRgb(255, 255, 0), 1.0 / 6.0));
+        brush.GradientStops.Add(new GradientStop(Color.FromRgb(0, 255, 0), 2.0 / 6.0));
+        brush.GradientStops.Add(new GradientStop(Color.FromRgb(0, 255, 255), 3.0 / 6.0));
+        brush.GradientStops.Add(new GradientStop(Color.FromRgb(0, 0, 255), 4.0 / 6.0));
+        brush.GradientStops.Add(new GradientStop(Color.FromRgb(255, 0, 255), 5.0 / 6.0));
+        brush.GradientStops.Add(new GradientStop(Color.FromRgb(255, 0, 0), 1.0));
+        brush.Freeze();
+        return brush;
+    }
+}
