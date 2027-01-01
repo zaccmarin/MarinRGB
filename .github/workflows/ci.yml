@@ -36,14 +36,14 @@ jobs:
         shell: pwsh
         run: dotnet test MarinRGB.sln -c Release --no-restore --nologo --verbosity normal
 
-      - name: Build WiX MSI installer (unsigned CI verification)
+      - name: Build WiX MSI installer
         shell: pwsh
         run: .\scripts\build-msi.ps1
 
-      - name: Upload unsigned CI MSI artifact
+      - name: Upload CI MSI artifact
         uses: actions/upload-artifact@v7
         with:
-          name: MarinRGB-ci-msi-unsigned
+          name: MarinRGB-ci-msi
           path: |
             dist/MarinRGB-*-x64.msi
             dist/MarinRGB-*-x64.msi.sha256

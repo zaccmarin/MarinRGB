@@ -26,18 +26,6 @@ TestResults/
 *.wixobj
 *.cab
 dist/
-signed-*/
-
-# Code signing keys & certificates (NEVER commit private keys or test certs)
-*.pfx
-*.p12
-*.pvk
-*.spc
-*.cer
-*.crt
-*.key
-*.pem
-*.snk
 
 # IDE / OS
 .idea/
