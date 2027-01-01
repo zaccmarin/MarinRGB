@@ -1,9 +1,12 @@
+using System.Text;
 using MarinRGB.Abstractions.Contracts;
 using MarinRGB.Abstractions.Manifests;
 using MarinRGB.Abstractions.Models;
+using MarinRGB.Module.ASRockPolychrome;
 using MarinRGB.Module.AsusAura;
 using MarinRGB.Module.BuiltInEffects;
 using MarinRGB.Module.CorsairNodePro;
+using MarinRGB.Module.GigabyteFusion;
 using MarinRGB.Module.HyperXQuadCast;
 using MarinRGB.Module.LogitechHidPP;
 using MarinRGB.Module.RadeonLed;
@@ -325,4 +328,278 @@ public sealed class ModuleProtocolTests
         Assert.NotSame(z1, z3);
         Assert.Equal(45, z3[1].LedCount);
     }
+
+    [Fact]
+    public void AsusAura_DiscoversMultipleMotherboardAndTerminalPids()
+    {
+        var enumerator = new StubHidEnumerator(
+            new StubHidDescriptor(0x0B05, 0x19AF, "usb://asus-z790&mi_02", 65, 65, 65),
+            new StubHidDescriptor(0x0B05, 0x1889, "usb://asus-terminal", 65, 65, 65),
+            new StubHidDescriptor(0x0B05, 0x9999, "usb://asus-other", 65, 65, 65));
+
+        var plugin = new AsusAuraPlugin(enumerator, new ModuleManifest());
+        var devices = plugin.DiscoverDevices();
+
+        Assert.Equal(2, devices.Count);
+        Assert.Contains(devices, d => d.DeviceId == "asus-aura-0b05-19af");
+        Assert.Contains(devices, d => d.DeviceId == "asus-aura-0b05-1889" && d.DisplayName == "ASUS ROG Aura Terminal");
+    }
+
+    [Fact]
+    public void GigabyteFusion_EncodesBgrZoneEffectAndApplyPackets_AndDiscoversAllChipPids()
+    {
+        var pkt = GigabyteFusionProtocol.BuildZoneEffectPacket(5, 0x8297, RgbColor.Gold);
+        Assert.Equal(64, pkt.Length);
+        Assert.Equal(0xCC, pkt[0]);
+        Assert.Equal(0x25, pkt[1]); // 0x20 + 5
+        Assert.Equal(1 << 5, pkt[2]);
+        Assert.Equal(GigabyteFusionProtocol.EffectStatic, pkt[11]);
+        Assert.Equal(0xFF, pkt[12]);
+        Assert.Equal(0x3A, pkt[14]); // B
+        Assert.Equal(0xA7, pkt[15]); // G
+        Assert.Equal(0xD4, pkt[16]); // R
+
+        var apply5711 = GigabyteFusionProtocol.BuildApplyPacket(0x5711);
+        Assert.Equal(0xCC, apply5711[0]);
+        Assert.Equal(0x28, apply5711[1]);
+        Assert.Equal(0xFF, apply5711[2]);
+        Assert.Equal(0x07, apply5711[3]);
+
+        var enumerator = new StubHidEnumerator(
+            new StubHidDescriptor(0x048D, 0x8297, "usb://gb-it8297", 0, 64, 0),
+            new StubHidDescriptor(0x048D, 0x5702, "usb://gb-it5702", 0, 64, 0));
+
+        var plugin = new GigabyteFusionPlugin(enumerator, new ModuleManifest());
+        var devices = plugin.DiscoverDevices();
+        Assert.Equal(2, devices.Count);
+        Assert.Contains(devices, d => d.DeviceId == "gigabyte-fusion-048d-8297");
+        Assert.Contains(devices, d => d.DeviceId == "gigabyte-fusion-048d-5702");
+    }
+
+    [Fact]
+    public void ASRockPolychrome_EncodesGrbAndRgSwapZonePacketsAndCommit()
+    {
+        var normal = ASRockPolychromeProtocol.BuildZonePacket(2, RgbColor.Gold, rgSwap: false);
+        Assert.Equal(65, normal.Length);
+        Assert.Equal(0x10, normal[1]);
+        Assert.Equal(0x02, normal[3]);
+        Assert.Equal(0x01, normal[4]); // Static
+        Assert.Equal(0xA7, normal[5]); // G first when rgSwap == false
+        Assert.Equal(0xD4, normal[6]); // R second
+        Assert.Equal(0x3A, normal[7]); // B
+
+        var swapped = ASRockPolychromeProtocol.BuildZonePacket(2, RgbColor.Gold, rgSwap: true);
+        Assert.Equal(0xD4, swapped[5]); // R first when rgSwap == true
+        Assert.Equal(0xA7, swapped[6]); // G second
+        Assert.Equal(0x3A, swapped[7]);
+
+        var commit = ASRockPolychromeProtocol.BuildCommitPacket();
+        Assert.Equal(0x12, commit[1]);
+
+        var enumerator = new StubHidEnumerator(
+            new StubHidDescriptor(0x26CE, 0x01A2, "usb://asrock-mb", 65, 0, 65),
+            new StubHidDescriptor(0x26CE, 0x01A6, "usb://asrock-deskmini", 65, 0, 65));
+
+        var plugin = new ASRockPolychromePlugin(enumerator, new ModuleManifest());
+        var devices = plugin.DiscoverDevices();
+        Assert.Equal(2, devices.Count);
+        Assert.Contains(devices, d => d.DeviceId == "asrock-polychrome-26ce-01a2");
+        Assert.Contains(devices, d => d.DeviceId == "asrock-polychrome-26ce-01a6");
+    }
+
+    [Fact]
+    public void CorsairNodePro_DiscoversMultiControllerFamilyWithProperChannelCounts()
+    {
+        var enumerator = new StubHidEnumerator(
+            new StubHidDescriptor(0x1B1C, 0x0C0B, "usb://corsair-node-pro", 65, 0, 65),
+            new StubHidDescriptor(0x1B1C, 0x0C10, "usb://corsair-cmd-pro", 65, 0, 65),
+            new StubHidDescriptor(0x1B1C, 0x0C1A, "usb://corsair-node-core", 65, 0, 65));
+
+        var plugin = new CorsairNodeProPlugin(enumerator, new ModuleManifest());
+        var devices = plugin.DiscoverDevices();
+
+        Assert.Equal(3, devices.Count);
+        Assert.Equal(2, devices.Single(d => d.DeviceId == "corsair-node-pro-1b1c-0c0b").Zones.Count);
+        Assert.Equal(2, devices.Single(d => d.DeviceId == "corsair-1b1c-0c10").Zones.Count);
+        Assert.Single(devices.Single(d => d.DeviceId == "corsair-1b1c-0c1a").Zones);
+    }
+
+    [Fact]
+    public void RazerChroma_DiscoversMultipleDeviceFamiliesWithCorrectTransactionIds()
+    {
+        var enumerator = new StubHidEnumerator(
+            new StubHidDescriptor(0x1532, 0x0287, "usb://razer-bw-v4&mi_00", 0, 91, 0),
+            new StubHidDescriptor(0x1532, 0x0084, "usb://razer-da-v2&mi_00", 0, 91, 0),
+            new StubHidDescriptor(0x1532, 0x026C, "usb://razer-huntsman-v2&mi_00", 0, 91, 0),
+            new StubHidDescriptor(0x1532, 0x0271, "usb://razer-bw-v3-mini-wl&mi_00", 0, 91, 0),
+            new StubHidDescriptor(0x1532, 0x00A4, "usb://razer-dock-pro&mi_00", 0, 91, 0),
+            new StubHidDescriptor(0x1532, 0x0C02, "usb://razer-goliathus&mi_00", 0, 91, 0));
+
+        var plugin = new RazerChromaPlugin(enumerator, new ModuleManifest());
+        var devices = plugin.DiscoverDevices().Cast<RazerChromaDevice>().ToList();
+
+        Assert.Equal(6, devices.Count);
+        Assert.Equal(0x1F, devices.Single(d => d.DeviceId == "razer-1532-0287").TransactionId);
+        Assert.Equal(0x1F, devices.Single(d => d.DeviceId == "razer-1532-0084").TransactionId);
+        Assert.Equal(0x3F, devices.Single(d => d.DeviceId == "razer-1532-026c").TransactionId);
+        Assert.Equal(0x9F, devices.Single(d => d.DeviceId == "razer-1532-0271").TransactionId);
+        Assert.Equal(0xFF, devices.Single(d => d.DeviceId == "razer-1532-00a4").TransactionId);
+        Assert.Equal(0x3F, devices.Single(d => d.DeviceId == "razer-goliathus-1532-0c02").TransactionId);
+    }
+
+    [Fact]
+    public void HyperX_DiscoversMicsKeyboardsAndMiceAcrossKingstonAndHpVids()
+    {
+        var enumerator = new StubHidEnumerator(
+            new StubHidDescriptor(0x0951, 0x171D, "usb://quadcast-audio", 0, 65, 0),
+            new StubHidDescriptor(0x03F0, 0x0F8B, "usb://quadcast-hp", 0, 65, 0),
+            new StubHidDescriptor(0x03F0, 0x098C, "usb://duocast-hp", 0, 65, 0),
+            new StubHidDescriptor(0x0951, 0x16E5, "usb://alloy-origins&mi_03", 0, 65, 0),
+            new StubHidDescriptor(0x03F0, 0x058F, "usb://alloy-elite2-hp&mi_03", 0, 65, 0),
+            new StubHidDescriptor(0x0951, 0x16D3, "usb://pulsefire-surge&mi_01", 0, 264, 0),
+            new StubHidDescriptor(0x03F0, 0x0F8F, "usb://pulsefire-haste-hp&mi_03", 0, 65, 0));
+
+        var plugin = new HyperXQuadCastPlugin(enumerator, new ModuleManifest());
+        var devices = plugin.DiscoverDevices();
+
+        Assert.Equal(6, devices.Count);
+        Assert.DoesNotContain(devices, d => d.DeviceId.Contains("171d", StringComparison.OrdinalIgnoreCase));
+        Assert.Contains(devices, d => d.DisplayName == "HyperX QuadCast S");
+        Assert.Contains(devices, d => d.DisplayName == "HyperX DuoCast");
+        Assert.Contains(devices, d => d.DisplayName == "HyperX Alloy Origins");
+        Assert.Contains(devices, d => d.DisplayName == "HyperX Alloy Elite 2");
+        Assert.Contains(devices, d => d.DisplayName == "HyperX Pulsefire Surge");
+        Assert.Contains(devices, d => d.DisplayName == "HyperX Pulsefire Haste");
+
+        var kbInit = HyperXQuadCastProtocol.BuildKeyboardDirectInitPacket(0x09);
+        Assert.Equal(0x04, kbInit[1]);
+        Assert.Equal(0xF2, kbInit[2]);
+        Assert.Equal(0x09, kbInit[9]);
+
+        var surge = HyperXQuadCastProtocol.BuildPulsefireSurgePacket(RgbColor.Gold, RgbColor.Cyan);
+        Assert.Equal(264, surge.Length);
+        Assert.Equal(0x07, surge[0]);
+        Assert.Equal(0x14, surge[1]);
+        Assert.Equal(0xD4, surge[0x08]);
+        Assert.Equal(0xA7, surge[0x28]);
+        Assert.Equal(0x3A, surge[0x48]);
+        Assert.Equal(0x00, surge[0x6C]);
+        Assert.Equal(0xD4, surge[0x6D]);
+        Assert.Equal(0xFF, surge[0x6E]);
+
+        var hasteColor = HyperXQuadCastProtocol.BuildPulsefireHasteColorPacket(RgbColor.Gold);
+        Assert.Equal(65, hasteColor.Length);
+        Assert.Equal(0x81, hasteColor[1]);
+        Assert.Equal(0xD4, hasteColor[2]);
+        Assert.Equal(0x02, hasteColor[8]);
+    }
+
+    [Fact]
+    public void LogitechHidPP_DiscoversMultiSlotReceiverAndWiredMouse_AndSkipsOfficeReceivers()
+    {
+        var receiverDesc = new StubHidDescriptor(0x046D, 0xC539, "usb://logi-recv&mi_02&col02", 20, 0, 20);
+        var wiredMouseDesc = new StubHidDescriptor(0x046D, 0xC08B, "usb://logi-g502&mi_01", 20, 0, 20);
+        var unifyingDesc = new StubHidDescriptor(0x046D, 0xC52B, "usb://logi-unifying&mi_02", 20, 0, 20);
+
+        var enumerator = new StubHidEnumerator(receiverDesc, wiredMouseDesc, unifyingDesc)
+        {
+            OpenFactory = d => new FakeMultiLogitechHidPPStream(d)
+        };
+
+        var plugin = new LogitechHidPPPlugin(enumerator, new ModuleManifest());
+        var devices = plugin.DiscoverDevices();
+
+        Assert.Equal(3, devices.Count);
+        Assert.DoesNotContain(devices, d => d.DeviceId.Contains("c52b", StringComparison.OrdinalIgnoreCase));
+
+        var gPro = devices.Single(d => d.DeviceId == "logitech-046d-c539-s01");
+        Assert.Equal("G PRO Wireless", gPro.DisplayName);
+        Assert.Equal(2, gPro.Zones.Count);
+
+        var g915 = devices.Single(d => d.DeviceId == "logitech-046d-c539-s02");
+        Assert.Equal("G915 TKL", g915.DisplayName);
+        Assert.Single(g915.Zones);
+
+        var g502 = devices.Single(d => d.DeviceId == "logitech-046d-c08b-sff");
+        Assert.Equal("G502 HERO", g502.DisplayName);
+        Assert.Equal(2, g502.Zones.Count);
+    }
+}
+
+internal sealed class FakeMultiLogitechHidPPStream(IHidDeviceDescriptor descriptor) : IHidDeviceStream
+{
+    public IHidDeviceDescriptor Descriptor => descriptor;
+    private readonly Queue<byte[]> _responses = new();
+
+    public void Write(ReadOnlySpan<byte> report)
+    {
+        var slot = report[1];
+        var featureIdx = report[2];
+        var fn = (byte)(report[3] & 0xF0);
+        var resp = new byte[20];
+        resp[0] = 0x11;
+        resp[1] = slot;
+        resp[2] = featureIdx;
+        resp[3] = report[3];
+
+        // Receiver 0xC539 has 2 paired devices: slot 1 = G PRO Wireless (0x8070, 2 zones), slot 2 = G915 TKL (0x8071, 1 zone)
+        // Wired 0xC08B has slot 0xFF = G502 HERO (0x8070, 2 zones)
+        var (name, rgbPage, zones) = (descriptor.ProductId, slot) switch
+        {
+            (0xC539, 0x01) => ("G PRO Wireless", (ushort)0x8070, (byte)2),
+            (0xC539, 0x02) => ("G915 TKL", (ushort)0x8071, (byte)1),
+            (0xC08B, 0xFF) => ("G502 HERO", (ushort)0x8070, (byte)2),
+            _ => ((string?)null, (ushort)0, (byte)0)
+        };
+
+        if (name is null)
+        {
+            resp[2] = 0xFF; // Error / slot not present
+            _responses.Enqueue(resp);
+            return;
+        }
+
+        if (featureIdx == 0x00) // IRoot feature lookup
+        {
+            var requested = (ushort)((report[4] << 8) | report[5]);
+            resp[4] = requested switch
+            {
+                0x0005 => 0x05,
+                _ when requested == rgbPage => 0x09,
+                _ => 0x00
+            };
+        }
+        else if (featureIdx == 0x05) // 0x0005 DeviceName
+        {
+            var bytes = Encoding.ASCII.GetBytes(name);
+            if (fn == 0x00)
+            {
+                resp[4] = (byte)bytes.Length;
+            }
+            else if (fn == 0x10)
+            {
+                var offset = report[4];
+                var len = Math.Min(16, Math.Max(0, bytes.Length - offset));
+                Array.Copy(bytes, offset, resp, 4, len);
+            }
+        }
+        else if (featureIdx == 0x09 && fn == 0x00) // RGB GetCount
+        {
+            resp[4] = zones;
+        }
+
+        _responses.Enqueue(resp);
+    }
+
+    public int Read(Span<byte> buffer, TimeSpan timeout)
+    {
+        if (_responses.Count == 0) return 0;
+        var next = _responses.Dequeue();
+        next.CopyTo(buffer);
+        return next.Length;
+    }
+
+    public void SetFeature(ReadOnlySpan<byte> report) { }
+    public void GetFeature(Span<byte> buffer) { }
+    public void Dispose() { }
 }

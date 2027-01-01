@@ -23,34 +23,55 @@ public sealed class RazerChromaPlugin(IHidDeviceEnumerator enumerator, ModuleMan
 
     public IReadOnlyList<IRgbDevice> DiscoverDevices()
     {
-        var matches = enumerator.Enumerate(RazerChromaProtocol.VendorId, RazerChromaProtocol.GoliathusExtendedProductId);
-        var chosen = matches
-            .OrderByDescending(d => d.MaxFeatureReportLength >= RazerChromaProtocol.ReportSize)
-            .ThenByDescending(d => d.DevicePath.Contains("MI_00", StringComparison.OrdinalIgnoreCase))
-            .FirstOrDefault(d => d.MaxFeatureReportLength >= RazerChromaProtocol.ReportSize)
-            ?? matches.FirstOrDefault();
+        var all = enumerator.EnumerateAll();
+        var grouped = all
+            .Where(d => d.VendorId == RazerChromaProtocol.VendorId && RazerDeviceCatalog.TryGet(d.ProductId, out _))
+            .GroupBy(d => d.ProductId);
 
-        if (chosen is null)
+        var devices = new List<IRgbDevice>();
+        foreach (var group in grouped)
         {
-            return Array.Empty<IRgbDevice>();
+            var chosen = group
+                .OrderByDescending(d => d.MaxFeatureReportLength >= RazerChromaProtocol.ReportSize)
+                .ThenByDescending(d => d.DevicePath.Contains("MI_00", StringComparison.OrdinalIgnoreCase))
+                .FirstOrDefault(d => d.MaxFeatureReportLength >= RazerChromaProtocol.ReportSize)
+                ?? group.FirstOrDefault();
+
+            if (chosen is not null && RazerDeviceCatalog.TryGet(group.Key, out var spec))
+            {
+                devices.Add(new RazerChromaDevice(enumerator, chosen, manifest, spec));
+            }
         }
 
-        return [new RazerGoliathusDevice(enumerator, chosen, manifest)];
+        return devices;
     }
 }
 
-public sealed class RazerGoliathusDevice(
-    IHidDeviceEnumerator enumerator,
-    IHidDeviceDescriptor descriptor,
-    ModuleManifest manifest) : HidRgbDeviceBase(enumerator, descriptor, manifest)
+public class RazerChromaDevice : HidRgbDeviceBase
 {
+    private readonly RazerDeviceSpec _spec;
+    private readonly string _deviceId;
     private bool _brightnessInitialized;
 
-    public override string DeviceId => "razer-goliathus-1532-0c02";
+    public RazerChromaDevice(
+        IHidDeviceEnumerator enumerator,
+        IHidDeviceDescriptor descriptor,
+        ModuleManifest manifest,
+        RazerDeviceSpec spec)
+        : base(enumerator, descriptor, manifest)
+    {
+        _spec = spec;
+        _deviceId = descriptor.ProductId == RazerChromaProtocol.GoliathusExtendedProductId
+            ? "razer-goliathus-1532-0c02"
+            : $"razer-1532-{descriptor.ProductId:x4}";
+    }
+
+    public override string DeviceId => _deviceId;
     public override string ModuleId => RazerChromaModule.Id;
-    public override string DisplayName => "Razer Goliathus Extended";
+    public override string DisplayName => _spec.DisplayName;
     public override string Vendor => "Razer";
     public override DeviceCategory Category => DeviceCategory.Peripheral;
+    public byte TransactionId => _spec.TransactionId;
 
     protected override DeviceCapabilityDescriptor CreateDefaultCapabilities() => new()
     {
@@ -58,13 +79,13 @@ public sealed class RazerGoliathusDevice(
         SupportsHardwareSave = false,
         MaxFrameRateHz = 20,
         DeviceCategory = DeviceCategory.Peripheral,
-        DeviceRoleNote = "Software-Only · Re-applied at Logon",
-        HardwareSaveNote = "Not supported by hardware (no onboard lighting memory)."
+        DeviceRoleNote = $"Razer Chroma · 1532:{Descriptor.ProductId:X4} (tx 0x{_spec.TransactionId:X2})",
+        HardwareSaveNote = "Software-controlled; re-applied automatically by MarinRGB at logon."
     };
 
     protected override IReadOnlyList<RgbZoneInfo> BuildZones() =>
     [
-        new("strip", "Perimeter Light Strip", 1, false)
+        new("primary", _spec.ZoneName, 1, false)
     ];
 
     protected override void OnConnected(IHidDeviceStream stream) => _brightnessInitialized = false;
@@ -80,20 +101,33 @@ public sealed class RazerGoliathusDevice(
 
         if (!_brightnessInitialized)
         {
-            var brightLen = RazerChromaProtocol.WriteBrightnessReportForStream(buf, 255, maxFeatLen);
+            var brightLen = RazerChromaProtocol.WriteBrightnessReportForStream(buf, 255, maxFeatLen, _spec.TransactionId);
             stream.SetFeature(buf[..brightLen]);
             Thread.Sleep(5);
             _brightnessInitialized = true;
         }
 
         var color = frame.Colors[0];
-        var reportLen = RazerChromaProtocol.WriteStaticColorReportForStream(buf, color, maxFeatLen);
+        var reportLen = RazerChromaProtocol.WriteStaticColorReportForStream(buf, color, maxFeatLen, _spec.TransactionId);
         stream.SetFeature(buf[..reportLen]);
     }
 
     public override bool TrySaveHardwareFallback(RgbColor staticColor, double brightness, out string statusMessage)
     {
-        statusMessage = "Not supported by hardware (Razer Goliathus Extended has no onboard lighting memory; re-applied automatically at Windows logon).";
+        statusMessage = $"Not supported by hardware ({_spec.DisplayName} is software-controlled and re-applied automatically by MarinRGB).";
         return false;
     }
 }
+
+/// <summary>
+/// Compatibility alias for existing tests targeting Razer Goliathus Extended Chroma (1532:0C02).
+/// </summary>
+public sealed class RazerGoliathusDevice(
+    IHidDeviceEnumerator enumerator,
+    IHidDeviceDescriptor descriptor,
+    ModuleManifest manifest)
+    : RazerChromaDevice(
+        enumerator,
+        descriptor,
+        manifest,
+        new RazerDeviceSpec(RazerChromaProtocol.GoliathusExtendedProductId, "Razer Goliathus Extended", "Perimeter Light Strip", RazerChromaProtocol.DefaultTransactionId));

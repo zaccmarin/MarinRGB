@@ -1,6 +1,6 @@
 {
   "id": "radeon-led",
-  "name": "AMD Radeon RX 6950 XT USB LED",
+  "name": "AMD Radeon RX 6000 USB LED",
   "version": "1.0.0",
   "minAbstractionsVersion": "1.0.0",
   "category": "RgbDevice",

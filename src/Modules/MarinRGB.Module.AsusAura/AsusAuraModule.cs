@@ -3,6 +3,7 @@ using MarinRGB.Abstractions.Contracts;
 using MarinRGB.Abstractions.Manifests;
 using MarinRGB.Abstractions.Models;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Win32;
 
 namespace MarinRGB.Module.AsusAura;
 
@@ -24,35 +25,108 @@ public sealed class AsusAuraPlugin(IHidDeviceEnumerator enumerator, ModuleManife
 
     public IReadOnlyList<IRgbDevice> DiscoverDevices()
     {
-        var matches = enumerator.Enumerate(AsusAuraProtocol.VendorId, AsusAuraProtocol.ProductId);
-        var chosen = matches
-            .OrderByDescending(d => d.DevicePath.Contains("MI_02", StringComparison.OrdinalIgnoreCase))
-            .ThenByDescending(d => d.MaxOutputReportLength >= AsusAuraProtocol.ReportLength)
-            .FirstOrDefault(d => d.MaxOutputReportLength >= AsusAuraProtocol.ReportLength || d.MaxFeatureReportLength >= AsusAuraProtocol.ReportLength)
-            ?? matches.FirstOrDefault();
+        var all = enumerator.EnumerateAll();
+        var byPid = all
+            .Where(d => d.VendorId == AsusAuraProtocol.VendorId && AsusAuraProtocol.TryGetProduct(d.ProductId, out _))
+            .GroupBy(d => d.ProductId);
 
-        if (chosen is null)
+        var devices = new List<IRgbDevice>();
+        foreach (var group in byPid)
         {
-            return Array.Empty<IRgbDevice>();
+            var chosen = group
+                .OrderByDescending(d => d.DevicePath.Contains("MI_02", StringComparison.OrdinalIgnoreCase))
+                .ThenByDescending(d => d.MaxOutputReportLength >= AsusAuraProtocol.ReportLength)
+                .FirstOrDefault(d => d.MaxOutputReportLength >= AsusAuraProtocol.ReportLength || d.MaxFeatureReportLength >= AsusAuraProtocol.ReportLength)
+                ?? group.FirstOrDefault();
+
+            if (chosen is not null && AsusAuraProtocol.TryGetProduct(group.Key, out var spec))
+            {
+                devices.Add(new AsusAuraDevice(enumerator, chosen, manifest, spec));
+            }
         }
 
-        return [new AsusAuraDevice(enumerator, chosen, manifest)];
+        return devices;
     }
 }
 
-public sealed class AsusAuraDevice(
-    IHidDeviceEnumerator enumerator,
-    IHidDeviceDescriptor descriptor,
-    ModuleManifest manifest) : HidRgbDeviceBase(enumerator, descriptor, manifest)
+public sealed class AsusAuraDevice : HidRgbDeviceBase
 {
+    private readonly AsusAuraProductSpec _spec;
+    private readonly string _displayName;
+    private readonly string _deviceId;
     private int _argbLedCount = 30;
     private int _fixedLedCount = 6;
     private int _argbHeaderCount = 2;
     private bool _directModeInitialized;
 
-    public override string DeviceId => "asus-aura-0b05-1939";
+    public AsusAuraDevice(
+        IHidDeviceEnumerator enumerator,
+        IHidDeviceDescriptor descriptor,
+        ModuleManifest manifest)
+        : this(enumerator, descriptor, manifest, ResolveSpec(descriptor.ProductId))
+    {
+    }
+
+    public AsusAuraDevice(
+        IHidDeviceEnumerator enumerator,
+        IHidDeviceDescriptor descriptor,
+        ModuleManifest manifest,
+        AsusAuraProductSpec spec)
+        : base(enumerator, descriptor, manifest)
+    {
+        _spec = spec;
+        _deviceId = $"asus-aura-0b05-{descriptor.ProductId:x4}";
+        _displayName = ResolveDisplayName(descriptor, spec);
+    }
+
+    private static AsusAuraProductSpec ResolveSpec(int productId) =>
+        AsusAuraProtocol.TryGetProduct(productId, out var spec)
+            ? spec
+            : new AsusAuraProductSpec(productId, "ASUS Aura USB Controller", true);
+
+    private static string ResolveDisplayName(IHidDeviceDescriptor descriptor, AsusAuraProductSpec spec)
+    {
+        if (spec.IsMotherboard)
+        {
+            var boardName = TryReadMotherboardName();
+            if (!string.IsNullOrWhiteSpace(boardName))
+            {
+                return boardName.StartsWith("ASUS", StringComparison.OrdinalIgnoreCase)
+                    ? boardName
+                    : $"ASUS {boardName}";
+            }
+        }
+
+        if (!string.IsNullOrWhiteSpace(descriptor.ProductName) &&
+            !descriptor.ProductName.Equals("AURA LED Controller", StringComparison.OrdinalIgnoreCase))
+        {
+            return descriptor.ProductName.Trim();
+        }
+
+        return spec.DefaultName;
+    }
+
+    private static string? TryReadMotherboardName()
+    {
+        try
+        {
+            using var key = Registry.LocalMachine.OpenSubKey(@"HARDWARE\DESCRIPTION\System\BIOS");
+            var mfg = key?.GetValue("BaseBoardManufacturer") as string;
+            var product = key?.GetValue("BaseBoardProduct") as string;
+            if (!string.IsNullOrWhiteSpace(product) &&
+                (string.IsNullOrWhiteSpace(mfg) || mfg.Contains("ASUS", StringComparison.OrdinalIgnoreCase)))
+            {
+                return product.Trim();
+            }
+        }
+        catch { }
+
+        return null;
+    }
+
+    public override string DeviceId => _deviceId;
     public override string ModuleId => AsusAuraModule.Id;
-    public override string DisplayName => "ASUS ROG STRIX B550-F";
+    public override string DisplayName => _displayName;
     public override string Vendor => "ASUS";
     public override DeviceCategory Category => DeviceCategory.Controller;
 
@@ -66,22 +140,25 @@ public sealed class AsusAuraDevice(
         SupportsHardwareSave = true,
         MaxFrameRateHz = 30,
         DeviceCategory = DeviceCategory.Controller,
-        DeviceRoleNote = "Motherboard + 12V/5V ARGB Headers (incl. CPU Cooler)",
+        DeviceRoleNote = _spec.IsMotherboard
+            ? $"ASUS Aura Motherboard · 0B05:{Descriptor.ProductId:X4}"
+            : $"{_spec.DefaultName} · 0B05:{Descriptor.ProductId:X4}",
         HardwareSaveNote = "Commits Static hardware effect to Aura controller."
     };
 
     protected override IReadOnlyList<RgbZoneInfo> BuildZones()
     {
         var headerCount = Math.Max(1, _argbHeaderCount);
-        var zones = new List<RgbZoneInfo>(1 + headerCount)
+        var zones = new List<RgbZoneInfo>(1 + headerCount);
+
+        if (_spec.IsMotherboard)
         {
-            new("onboard", "Motherboard / I/O Shroud", Math.Max(1, _fixedLedCount), false)
-        };
+            zones.Add(new("onboard", "Motherboard / 12V RGB", Math.Max(1, _fixedLedCount), false));
+        }
 
         for (var i = 1; i <= headerCount; i++)
         {
-            var label = i == 1 ? "5V ARGB Header 1 (CPU Cooler / Strips)" : $"5V ARGB Header {i}";
-            zones.Add(new RgbZoneInfo($"argb{i}", label, _argbLedCount, true));
+            zones.Add(new RgbZoneInfo($"argb{i}", $"5V ARGB Header {i}", _argbLedCount, true));
         }
 
         return zones;
@@ -89,7 +166,7 @@ public sealed class AsusAuraDevice(
 
     protected override IReadOnlyList<ModuleControlDescriptor> BuildControlDescriptors() =>
     [
-        new("argb_led_count", "5V ARGB Header LEDs (Cooler/Strips)", "Headers", ControlKind.Slider, "LEDs", 0, 120, 1, DefaultValue: _argbLedCount.ToString())
+        new("argb_led_count", "5V ARGB Header LEDs", "Headers", ControlKind.Slider, "LEDs", 0, 120, 1, DefaultValue: _argbLedCount.ToString())
     ];
 
     protected override void OnConnected(IHidDeviceStream stream)
@@ -119,15 +196,17 @@ public sealed class AsusAuraDevice(
             _directModeInitialized = true;
         }
 
-        // Fixed onboard + 12V RGB headers use direct channel 0x04 per OpenRGB AuraMainboardController.
-        var fixedColor = frame.Colors[0];
-        WriteUniformDirectChannel(stream, AsusAuraProtocol.FixedDirectChannel, Math.Max(1, _fixedLedCount), fixedColor);
+        if (_spec.IsMotherboard)
+        {
+            var fixedColor = frame.Colors[0];
+            WriteUniformDirectChannel(stream, AsusAuraProtocol.FixedDirectChannel, Math.Max(1, _fixedLedCount), fixedColor);
+        }
 
-        // Drive every 5V ARGB Gen2 header (0x00 .. argbHeaderCount - 1), including Cooler Master CPU cooler on ARGB.
         var headerCount = Math.Max(1, _argbHeaderCount);
+        var colorOffset = _spec.IsMotherboard ? 1 : 0;
         for (var h = 0; h < headerCount; h++)
         {
-            var colorIdx = Math.Min(h + 1, frame.Colors.Length - 1);
+            var colorIdx = Math.Min(h + colorOffset, frame.Colors.Length - 1);
             WriteUniformDirectChannel(stream, (byte)h, _argbLedCount, frame.Colors[colorIdx]);
         }
     }
@@ -213,7 +292,6 @@ public sealed class AsusAuraDevice(
             var read = stream.Read(resp, TimeSpan.FromMilliseconds(250));
             if (read >= 34 && resp[1] == 0x30)
             {
-                // Config table starts at resp[4] per OpenRGB AsusAuraUSBController::GetConfigTable.
                 var argbHeaders = resp[4 + 0x02];
                 var fixedLeds = resp[4 + 0x1B];
                 var changed = false;

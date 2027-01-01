@@ -1,21 +1,21 @@
 {
   "id": "logitech-hidpp",
-  "name": "Logitech LIGHTSPEED HID++ 2.0",
-  "version": "1.0.0",
+  "name": "Logitech G (HID++ 2.0)",
+  "version": "1.1.0",
   "minAbstractionsVersion": "1.0.0",
   "category": "RgbDevice",
   "lifecycleMode": "RuntimeToggleable",
   "assemblyName": "MarinRGB.Module.LogitechHidPP",
   "entryType": "MarinRGB.Module.LogitechHidPP.LogitechHidPPModule",
-  "description": "Direct HID++ 2.0 wireless receiver driver for Logitech PRO X TKL (046D:C547) supporting live RGB and onboard lighting persistence.",
+  "description": "Dynamic HID++ 2.0 RGB driver supporting Logitech G wired mice, keyboards, headsets, and LIGHTSPEED/POWERPLAY wireless receivers.",
   "capabilities": {
     "supportsDirectStreaming": true,
     "supportsHardwareSave": true,
     "keepAliveIntervalMs": null,
-    "maxFrameRateHz": 8,
+    "maxFrameRateHz": 15,
     "deviceCategory": "Peripheral",
-    "deviceRoleNote": "LIGHTSPEED Wireless Dongle · 046D:C547",
-    "hardwareSaveNote": "Commits static RGB effect to onboard slot via HID++ 0x8071 / 0x8100."
+    "deviceRoleNote": "Logitech G HID++ 2.0 Wired & LIGHTSPEED",
+    "hardwareSaveNote": "Commits static RGB effect to onboard memory via HID++ 0x8070/0x8071."
   },
   "safetyLimits": {
     "minWriteIntervalMs": 120,

@@ -38,24 +38,34 @@ public static class HardwareProbeRunner
             sb.AppendLine();
 
             var hidEnum = comp.Services.GetRequiredService<IHidDeviceEnumerator>();
-            var targetIds = new (int Vid, int Pid, string Label)[]
+            var knownVendors = new Dictionary<int, string>
             {
-                (0x0B05, 0x1939, "ASUS ROG STRIX B550-F Aura (+ ARGB Headers)"),
-                (0x1B1C, 0x0C0B, "Corsair Lighting Node Pro"),
-                (0x046D, 0xC547, "Logitech LIGHTSPEED Receiver (PRO X TKL)"),
-                (0x0951, 0x171F, "HyperX QuadCast S (RGB HID)"),
-                (0x0951, 0x171D, "HyperX QuadCast S (Audio - Filtered)"),
-                (0x1532, 0x0C02, "Razer Goliathus Extended Chroma"),
-                (0x2516, 0x014D, "AMD Radeon RX 6950 XT USB LED (Cooler Master)"),
-                (0x1532, 0x00C1, "Razer Viper V3 Pro (No RGB - Ignored)")
+                [0x0B05] = "ASUS",
+                [0x048D] = "Gigabyte / ITE",
+                [0x0414] = "Gigabyte",
+                [0x26CE] = "ASRock",
+                [0x1B1C] = "Corsair",
+                [0x046D] = "Logitech",
+                [0x0951] = "HyperX (Kingston)",
+                [0x03F0] = "HyperX (HP)",
+                [0x1532] = "Razer",
+                [0x2516] = "AMD / Cooler Master"
             };
 
-            sb.AppendLine("-- USB HID Endpoints --");
-            foreach (var (vid, pid, label) in targetIds)
+            sb.AppendLine("-- USB HID Endpoints (Supported Vendors) --");
+            var vendorGroups = hidEnum.EnumerateAll()
+                .Where(d => knownVendors.ContainsKey(d.VendorId))
+                .GroupBy(d => (d.VendorId, d.ProductId))
+                .OrderBy(g => g.Key.VendorId)
+                .ThenBy(g => g.Key.ProductId);
+
+            foreach (var group in vendorGroups)
             {
-                var found = hidEnum.Enumerate(vid, pid);
-                sb.AppendLine($"  {vid:X4}:{pid:X4} ({label}): {found.Count} HID interface(s)");
-                foreach (var d in found)
+                var vendorName = knownVendors[group.Key.VendorId];
+                var prodName = group.Select(d => d.ProductName).FirstOrDefault(n => !string.IsNullOrWhiteSpace(n)) ?? "HID Device";
+                var items = group.ToList();
+                sb.AppendLine($"  {group.Key.VendorId:X4}:{group.Key.ProductId:X4} ({vendorName} - {prodName}): {items.Count} HID interface(s)");
+                foreach (var d in items)
                 {
                     sb.AppendLine($"    In={d.MaxInputReportLength}B Out={d.MaxOutputReportLength}B Feat={d.MaxFeatureReportLength}B  {d.DevicePath}");
                 }

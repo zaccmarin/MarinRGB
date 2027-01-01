@@ -1,0 +1,28 @@
+{
+  "id": "asrock-polychrome",
+  "name": "ASRock Polychrome USB",
+  "version": "1.0.0",
+  "minAbstractionsVersion": "1.0.0",
+  "category": "RgbDevice",
+  "lifecycleMode": "RuntimeToggleable",
+  "assemblyName": "MarinRGB.Module.ASRockPolychrome",
+  "entryType": "MarinRGB.Module.ASRockPolychrome.ASRockPolychromeModule",
+  "description": "Direct USB HID driver for ASRock Polychrome USB motherboards (26CE:01A2) and DeskMini ARGB strip (26CE:01A6).",
+  "capabilities": {
+    "supportsDirectStreaming": true,
+    "supportsHardwareSave": true,
+    "keepAliveIntervalMs": null,
+    "maxFrameRateHz": 20,
+    "deviceCategory": "Controller",
+    "deviceRoleNote": "ASRock Polychrome USB Controller",
+    "hardwareSaveNote": "Commits active zone colors to onboard controller memory (0x12)."
+  },
+  "safetyLimits": {
+    "minWriteIntervalMs": 30,
+    "maxConsecutiveErrorsBeforeTrip": 3,
+    "busLockScope": "ProcessLocal"
+  },
+  "defaultFeatureFlags": {
+    "enabled": true
+  }
+}

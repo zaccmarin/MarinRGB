@@ -7,7 +7,7 @@
   "lifecycleMode": "RestartRequired",
   "assemblyName": "MarinRGB.Module.LibreHardwareMonitor",
   "entryType": "MarinRGB.Module.LibreHardwareMonitor.LibreHardwareMonitorModule",
-  "description": "HVCI-compatible temperature telemetry and NCT6798D PWM fan control using LibreHardwareMonitorLib 0.9.6 + PawnIO.",
+  "description": "HVCI-compatible CPU/GPU/motherboard telemetry and PWM fan control using LibreHardwareMonitorLib 0.9.6 + PawnIO.",
   "safetyLimits": {
     "minWriteIntervalMs": 250,
     "maxConsecutiveErrorsBeforeTrip": 3,

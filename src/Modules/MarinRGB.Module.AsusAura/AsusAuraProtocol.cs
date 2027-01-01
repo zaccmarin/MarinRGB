@@ -2,15 +2,38 @@ using MarinRGB.Abstractions.Models;
 
 namespace MarinRGB.Module.AsusAura;
 
+public readonly record struct AsusAuraProductSpec(int ProductId, string DefaultName, bool IsMotherboard);
+
 /// <summary>
-/// Pure protocol packet builders for ASUS Aura USB HID controllers (VID 0x0B05, PID 0x1939, 65-byte reports).
-/// Byte layout verified directly against OpenRGB AsusAuraUSBController / AsusAuraMainboardController.
+/// Pure protocol packet builders for ASUS Aura USB HID controllers (VID 0x0B05, 65-byte reports).
+/// Covers ASUS Aura USB motherboards (0x18F3, 0x1939, 0x19AF, 0x1AA6, 0x1BED),
+/// Aura Addressable controllers (0x1867, 0x1872, 0x18A3, 0x18A5), and ROG Aura Terminal (0x1889).
 /// </summary>
 public static class AsusAuraProtocol
 {
     public const int VendorId = 0x0B05;
-    public const int ProductId = 0x1939;
+    public const int ProductId = 0x1939; // Primary B550/X570/Z490/Z590 Aura USB PID (kept for compatibility)
     public const int ReportLength = 65;
+
+    public static readonly IReadOnlyList<AsusAuraProductSpec> SupportedProducts =
+    [
+        new(0x18F3, "ASUS Aura Motherboard", true),
+        new(0x1939, "ASUS Aura Motherboard", true),
+        new(0x19AF, "ASUS Aura Motherboard", true),
+        new(0x1AA6, "ASUS Aura Motherboard", true),
+        new(0x1BED, "ASUS Aura Motherboard", true),
+        new(0x1867, "ASUS Aura Addressable Controller", false),
+        new(0x1872, "ASUS Aura Addressable Controller", false),
+        new(0x18A3, "ASUS Aura Addressable Controller", false),
+        new(0x18A5, "ASUS Aura Addressable Controller", false),
+        new(0x1889, "ASUS ROG Aura Terminal", false)
+    ];
+
+    private static readonly Dictionary<int, AsusAuraProductSpec> ProductMap =
+        SupportedProducts.ToDictionary(p => p.ProductId);
+
+    public static bool TryGetProduct(int productId, out AsusAuraProductSpec spec) =>
+        ProductMap.TryGetValue(productId, out spec);
 
     public const byte CmdPrefix = 0xEC;
     public const byte CmdFirmwareRequest = 0x82;
@@ -89,7 +112,7 @@ public static class AsusAuraProtocol
     }
 
     /// <summary>
-    /// Builds a direct-mode color frame (0xEC 0x40) matching OpenRGB AuraUSBController::SendDirect:
+    /// Builds a direct-mode color frame (0xEC 0x40):
     /// [0]=0xEC, [1]=0x40, [2]=channel|(apply?0x80:0x00), [3]=startIndex, [4]=count, [5..64]=RGB triplets (max 20 LEDs).
     /// </summary>
     public static byte[] BuildDirectColorPacket(byte channel, byte startIndex, ReadOnlySpan<RgbColor> colors, bool apply)

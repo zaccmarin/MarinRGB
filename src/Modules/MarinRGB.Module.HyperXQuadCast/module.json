@@ -1,21 +1,21 @@
 {
   "id": "hyperx-quadcast",
-  "name": "HyperX QuadCast S",
-  "version": "1.0.0",
+  "name": "HyperX Peripherals",
+  "version": "1.1.0",
   "minAbstractionsVersion": "1.0.0",
   "category": "RgbDevice",
   "lifecycleMode": "RuntimeToggleable",
   "assemblyName": "MarinRGB.Module.HyperXQuadCast",
   "entryType": "MarinRGB.Module.HyperXQuadCast.HyperXQuadCastModule",
-  "description": "Direct USB HID Feature Report driver for HyperX QuadCast S (0951:171F), filtering out audio endpoint 0951:171D.",
+  "description": "Direct USB HID RGB driver for HyperX QuadCast S, DuoCast, Alloy Origins / 60 / 65 / Elite 2 keyboards, and Pulsefire Surge / FPS Pro / Core / Haste mice (Kingston & HP VIDs).",
   "capabilities": {
     "supportsDirectStreaming": true,
     "supportsHardwareSave": true,
     "keepAliveIntervalMs": 120,
     "maxFrameRateHz": 12,
     "deviceCategory": "Peripheral",
-    "deviceRoleNote": "RGB HID Feature · Audio PID 171D Filtered",
-    "hardwareSaveNote": "Commits static 2-zone color preset to microphone onboard memory."
+    "deviceRoleNote": "HyperX Microphones, Keyboards & Mice (0951 / 03F0)",
+    "hardwareSaveNote": "Commits static presets to onboard memory on supported HyperX microphones."
   },
   "safetyLimits": {
     "minWriteIntervalMs": 40,

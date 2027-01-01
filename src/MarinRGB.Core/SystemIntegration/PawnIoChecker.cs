@@ -43,7 +43,7 @@ public sealed class PawnIoChecker
             return new PawnIoStatus(PawnIoState.InstalledStopped, "PawnIO.sys found but service is not active.");
         }
 
-        return new PawnIoStatus(PawnIoState.Missing, "PawnIO driver is not installed. Required for Ryzen temps & ASUS B550-F fan control under Windows 11 HVCI.");
+        return new PawnIoStatus(PawnIoState.Missing, "PawnIO driver is not installed. Required for CPU temps & motherboard PWM fan control under Windows 11 HVCI.");
     }
 
     public bool TryLaunchWingetInstall(out string message)

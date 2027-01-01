@@ -2,14 +2,34 @@ using MarinRGB.Abstractions.Models;
 
 namespace MarinRGB.Module.CorsairNodePro;
 
+public readonly record struct CorsairControllerSpec(int ProductId, string DisplayName, int ChannelCount);
+
 /// <summary>
-/// Pure protocol packet builders for Corsair Lighting Node Pro (VID 0x1B1C, PID 0x0C0B, 65-byte HID reports).
+/// Pure protocol packet builders for Corsair Lighting Node HID controllers (VID 0x1B1C, 65-byte reports):
+/// Lighting Node Pro, Commander Pro, Lighting Node Core, LS100, LT100, Obsidian 1000D, and SPEC-OMEGA RGB.
 /// </summary>
 public static class CorsairNodeProProtocol
 {
     public const int VendorId = 0x1B1C;
-    public const int ProductId = 0x0C0B;
+    public const int ProductId = 0x0C0B; // Lighting Node Pro (kept for compatibility)
     public const int ReportLength = 65; // Byte 0 = Report ID (0x00), Bytes 1..64 = 64-byte payload
+
+    public static readonly IReadOnlyList<CorsairControllerSpec> SupportedProducts =
+    [
+        new(0x0C0B, "Corsair Lighting Node Pro", 2),
+        new(0x0C10, "Corsair Commander Pro", 2),
+        new(0x0C1A, "Corsair Lighting Node Core", 1),
+        new(0x0C1E, "Corsair iCUE LS100", 1),
+        new(0x0C23, "Corsair iCUE LT100", 2),
+        new(0x1D00, "Corsair Obsidian 1000D", 2),
+        new(0x1D04, "Corsair SPEC-OMEGA RGB", 2)
+    ];
+
+    private static readonly Dictionary<int, CorsairControllerSpec> ProductMap =
+        SupportedProducts.ToDictionary(p => p.ProductId);
+
+    public static bool TryGetProduct(int productId, out CorsairControllerSpec spec) =>
+        ProductMap.TryGetValue(productId, out spec);
 
     public const byte CmdWriteLedColorValues = 0x32;
     public const byte CmdWriteLedTrigger = 0x33;
@@ -100,20 +120,20 @@ public static class CorsairNodeProProtocol
         var buf = new byte[ReportLength];
         buf[1] = CmdWriteLedGroupSet;
         buf[2] = channel;
-        buf[3] = 0x00; // count
-        buf[4] = ledCount; // led_type / count
+        buf[3] = 0x00;
+        buf[4] = ledCount;
         buf[5] = EffectHardwareStatic;
-        buf[6] = 0x00; // speed
-        buf[7] = 0x00; // direction
-        buf[8] = 0x00; // change_style
-        buf[9] = 0x00; // reserved (per OpenRGB SendEffectConfig)
-        buf[10] = color.R; // color_0 (0x0A..0x0C)
+        buf[6] = 0x00;
+        buf[7] = 0x00;
+        buf[8] = 0x00;
+        buf[9] = 0x00;
+        buf[10] = color.R;
         buf[11] = color.G;
         buf[12] = color.B;
-        buf[13] = color.R; // color_1 (0x0D..0x0F)
+        buf[13] = color.R;
         buf[14] = color.G;
         buf[15] = color.B;
-        buf[16] = color.R; // color_2 (0x10..0x12)
+        buf[16] = color.R;
         buf[17] = color.G;
         buf[18] = color.B;
         return buf;

@@ -12,6 +12,8 @@
     <ProjectReference Include="..\MarinRGB.Infrastructure.Hid\MarinRGB.Infrastructure.Hid.csproj" />
     <ProjectReference Include="..\Modules\MarinRGB.Module.BuiltInEffects\MarinRGB.Module.BuiltInEffects.csproj" />
     <ProjectReference Include="..\Modules\MarinRGB.Module.AsusAura\MarinRGB.Module.AsusAura.csproj" />
+    <ProjectReference Include="..\Modules\MarinRGB.Module.GigabyteFusion\MarinRGB.Module.GigabyteFusion.csproj" />
+    <ProjectReference Include="..\Modules\MarinRGB.Module.ASRockPolychrome\MarinRGB.Module.ASRockPolychrome.csproj" />
     <ProjectReference Include="..\Modules\MarinRGB.Module.CorsairNodePro\MarinRGB.Module.CorsairNodePro.csproj" />
     <ProjectReference Include="..\Modules\MarinRGB.Module.LogitechHidPP\MarinRGB.Module.LogitechHidPP.csproj" />
     <ProjectReference Include="..\Modules\MarinRGB.Module.HyperXQuadCast\MarinRGB.Module.HyperXQuadCast.csproj" />
@@ -26,6 +28,8 @@
   <ItemGroup>
     <Content Include="..\Modules\MarinRGB.Module.BuiltInEffects\module.json" Link="modules\builtin-effects\module.json" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="..\Modules\MarinRGB.Module.AsusAura\module.json" Link="modules\asus-aura\module.json" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="..\Modules\MarinRGB.Module.GigabyteFusion\module.json" Link="modules\gigabyte-fusion\module.json" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="..\Modules\MarinRGB.Module.ASRockPolychrome\module.json" Link="modules\asrock-polychrome\module.json" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="..\Modules\MarinRGB.Module.CorsairNodePro\module.json" Link="modules\corsair-node-pro\module.json" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="..\Modules\MarinRGB.Module.LogitechHidPP\module.json" Link="modules\logitech-hidpp\module.json" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="..\Modules\MarinRGB.Module.HyperXQuadCast\module.json" Link="modules\hyperx-quadcast\module.json" CopyToOutputDirectory="PreserveNewest" />

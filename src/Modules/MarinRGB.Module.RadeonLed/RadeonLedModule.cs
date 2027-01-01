@@ -46,7 +46,7 @@ public sealed class RadeonLedDevice(
 {
     public override string DeviceId => "radeon-rx6950xt-2516-014d";
     public override string ModuleId => RadeonLedModule.Id;
-    public override string DisplayName => "AMD Radeon RX 6950 XT";
+    public override string DisplayName => "AMD Radeon RX 6000 LED";
     public override string Vendor => "AMD / Cooler Master";
     public override DeviceCategory Category => DeviceCategory.Peripheral;
 
@@ -84,7 +84,7 @@ public sealed class RadeonLedDevice(
     {
         if (Stream is null)
         {
-            statusMessage = "AMD Radeon RX 6950 XT LED controller is not connected.";
+            statusMessage = "AMD Radeon RX 6000 LED controller is not connected.";
             return false;
         }
 
@@ -98,7 +98,7 @@ public sealed class RadeonLedDevice(
             WriteStaticColor(Stream, scaled);
         }
 
-        statusMessage = $"Applied & persisted {scaled.ToHex()} to Radeon RX 6950 XT LED controller.";
+        statusMessage = $"Applied & persisted {scaled.ToHex()} to Radeon RX 6000 LED controller.";
         return true;
     }
 

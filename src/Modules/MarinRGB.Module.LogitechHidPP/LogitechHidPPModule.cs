@@ -1,4 +1,6 @@
 using System.Diagnostics;
+using System.Text;
+using System.Text.RegularExpressions;
 using MarinRGB.Abstractions.Contracts;
 using MarinRGB.Abstractions.Manifests;
 using MarinRGB.Abstractions.Models;
@@ -18,45 +20,188 @@ public sealed class LogitechHidPPModule : IAppModule
     }
 }
 
+internal readonly record struct ProbedLogitechSlot(
+    byte DeviceIndex,
+    byte RgbFeatureIndex,
+    ushort RgbFeaturePage,
+    byte PerKeyFeatureIndex,
+    string? DeviceName,
+    int ZoneCount);
+
 public sealed class LogitechHidPPPlugin(IHidDeviceEnumerator enumerator, ModuleManifest manifest) : IRgbDevicePlugin
 {
+    private static readonly byte[] ReceiverSlots = [0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0xFF];
+    private static readonly byte[] WiredSlots = [0xFF, 0x01];
+
     public string ModuleId => LogitechHidPPModule.Id;
 
     public IReadOnlyList<IRgbDevice> DiscoverDevices()
     {
-        var matches = enumerator.Enumerate(LogitechHidPPProtocol.VendorId, LogitechHidPPProtocol.ProductId);
-        // Pick the HID++ 2.0 long-report interface (20 bytes, MI_02&COL02).
-        var chosen = matches
-            .OrderByDescending(d => d.MaxOutputReportLength == LogitechHidPPProtocol.LongReportLength)
-            .ThenByDescending(d => d.DevicePath.Contains("MI_02", StringComparison.OrdinalIgnoreCase))
-            .ThenByDescending(d => d.MaxOutputReportLength >= LogitechHidPPProtocol.LongReportLength)
-            .FirstOrDefault(d => d.MaxOutputReportLength >= LogitechHidPPProtocol.LongReportLength);
+        var all = enumerator.EnumerateAll();
+        var candidates = all
+            .Where(d =>
+                d.VendorId == LogitechHidPPProtocol.VendorId &&
+                !LogitechHidPPProtocol.ExcludedOfficeReceiverPids.Contains(d.ProductId) &&
+                d.MaxOutputReportLength >= LogitechHidPPProtocol.LongReportLength)
+            .GroupBy(d => GetPhysicalDeviceKey(d));
 
-        if (chosen is null)
+        var devices = new List<IRgbDevice>();
+        var seenIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        foreach (var group in candidates)
         {
-            return Array.Empty<IRgbDevice>();
+            var chosen = group
+                .OrderByDescending(d => d.MaxOutputReportLength == LogitechHidPPProtocol.LongReportLength && d.MaxInputReportLength == LogitechHidPPProtocol.LongReportLength)
+                .ThenByDescending(d => d.MaxOutputReportLength == LogitechHidPPProtocol.LongReportLength)
+                .ThenByDescending(d => d.DevicePath.Contains("MI_02", StringComparison.OrdinalIgnoreCase))
+                .ThenByDescending(d => d.DevicePath.Contains("MI_01", StringComparison.OrdinalIgnoreCase))
+                .FirstOrDefault();
+
+            if (chosen is null) continue;
+
+            var isReceiver = LogitechHidPPProtocol.LightspeedReceiverPids.Contains(chosen.ProductId);
+            var isKnownWired = LogitechHidPPProtocol.KnownProductNames.ContainsKey(chosen.ProductId);
+            var slotsToProbe = isReceiver ? ReceiverSlots : WiredSlots;
+
+            var probed = TryProbeDevice(chosen, slotsToProbe);
+            if (probed.Count > 0)
+            {
+                foreach (var slot in probed)
+                {
+                    var dev = new LogitechHidPPDevice(
+                        enumerator,
+                        chosen,
+                        manifest,
+                        slot.DeviceIndex,
+                        slot.DeviceName,
+                        slot.ZoneCount,
+                        slot.RgbFeatureIndex,
+                        slot.RgbFeaturePage,
+                        slot.PerKeyFeatureIndex);
+                    if (seenIds.Add(dev.DeviceId))
+                    {
+                        devices.Add(dev);
+                    }
+                }
+            }
+            else if (isReceiver || isKnownWired)
+            {
+                // Wireless device may currently be asleep or in a unit-test stub without an open stream.
+                byte defaultSlot = isReceiver ? (byte)0x01 : (byte)0xFF;
+                var dev = new LogitechHidPPDevice(enumerator, chosen, manifest, defaultSlot);
+                if (seenIds.Add(dev.DeviceId))
+                {
+                    devices.Add(dev);
+                }
+            }
         }
 
-        return [new LogitechProXTklDevice(enumerator, chosen, manifest)];
+        return devices;
+    }
+
+    private List<ProbedLogitechSlot> TryProbeDevice(IHidDeviceDescriptor descriptor, byte[] slots)
+    {
+        var results = new List<ProbedLogitechSlot>();
+        try
+        {
+            using var stream = enumerator.Open(descriptor);
+            foreach (var slot in slots)
+            {
+                var found = LogitechHidPPDevice.ProbeSingleSlot(stream, slot);
+                if (found is not null)
+                {
+                    results.Add(found.Value);
+                    // Direct wired USB devices only occupy one logical slot.
+                    if (slot == 0xFF && !LogitechHidPPProtocol.LightspeedReceiverPids.Contains(descriptor.ProductId))
+                    {
+                        break;
+                    }
+                }
+            }
+        }
+        catch
+        {
+            // Device busy, asleep, or stub enumerator without OpenFactory.
+        }
+        return results;
+    }
+
+    private static string GetPhysicalDeviceKey(IHidDeviceDescriptor d)
+    {
+        // Strip Windows HID interface/collection suffix (&mi_02&col02...) so multiple collections on one physical USB device collapse together.
+        var normalized = Regex.Replace(d.DevicePath ?? string.Empty, @"&mi_[0-9a-f]{2}.*$", string.Empty, RegexOptions.IgnoreCase);
+        normalized = Regex.Replace(normalized, @"&col[0-9a-f]{2}.*$", string.Empty, RegexOptions.IgnoreCase);
+        return $"{d.ProductId:X4}|{normalized}";
     }
 }
 
-public sealed class LogitechProXTklDevice(
-    IHidDeviceEnumerator enumerator,
-    IHidDeviceDescriptor descriptor,
-    ModuleManifest manifest) : HidRgbDeviceBase(enumerator, descriptor, manifest)
+public class LogitechHidPPDevice : HidRgbDeviceBase
 {
-    private static readonly byte[] ProbeSlots = [0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0xFF];
+    private static readonly byte[] FallbackProbeSlots = [0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0xFF];
 
-    private byte _deviceIndex = 0x01;
+    private readonly string _deviceId;
+    private readonly bool _pinToSlot;
+    private string _displayName;
+    private int _zoneCount;
+    private byte _deviceIndex;
     private byte _rgbFeatureIndex;
     private ushort _rgbFeaturePage;
     private byte _perKeyFeatureIndex;
     private bool _swControlEnabled;
 
-    public override string DeviceId => "logitech-proxtkl-046d-c547";
+    public LogitechHidPPDevice(
+        IHidDeviceEnumerator enumerator,
+        IHidDeviceDescriptor descriptor,
+        ModuleManifest manifest,
+        byte deviceIndex = 0x01,
+        string? discoveredName = null,
+        int zoneCount = 2,
+        byte rgbFeatureIndex = 0,
+        ushort rgbFeaturePage = 0,
+        byte perKeyFeatureIndex = 0)
+        : base(enumerator, descriptor, manifest)
+    {
+        _deviceIndex = deviceIndex;
+        _pinToSlot = rgbFeatureIndex != 0 || perKeyFeatureIndex != 0;
+        _rgbFeatureIndex = rgbFeatureIndex;
+        _rgbFeaturePage = rgbFeaturePage;
+        _perKeyFeatureIndex = perKeyFeatureIndex;
+        _zoneCount = Math.Clamp(zoneCount, 1, 8);
+        _displayName = ResolveInitialName(descriptor, discoveredName);
+        _deviceId = BuildDeviceId(descriptor.ProductId, deviceIndex);
+    }
+
+    private static string BuildDeviceId(int productId, byte slot)
+    {
+        // Preserve existing profile ID for 046D:C547 slot 1.
+        if (productId == LogitechHidPPProtocol.ProductId && slot == 0x01)
+        {
+            return "logitech-proxtkl-046d-c547";
+        }
+        return $"logitech-046d-{productId:x4}-s{slot:x2}";
+    }
+
+    private static string ResolveInitialName(IHidDeviceDescriptor descriptor, string? discoveredName)
+    {
+        if (!string.IsNullOrWhiteSpace(discoveredName))
+        {
+            return discoveredName.Trim();
+        }
+        if (LogitechHidPPProtocol.KnownProductNames.TryGetValue(descriptor.ProductId, out var known))
+        {
+            return known;
+        }
+        if (!string.IsNullOrWhiteSpace(descriptor.ProductName) &&
+            !descriptor.ProductName.Equals("USB Receiver", StringComparison.OrdinalIgnoreCase))
+        {
+            return descriptor.ProductName.Trim();
+        }
+        return $"Logitech G ({descriptor.ProductId:X4})";
+    }
+
+    public override string DeviceId => _deviceId;
     public override string ModuleId => LogitechHidPPModule.Id;
-    public override string DisplayName => "PRO X TKL";
+    public override string DisplayName => _displayName;
     public override string Vendor => "Logitech";
     public override DeviceCategory Category => DeviceCategory.Peripheral;
 
@@ -66,20 +211,37 @@ public sealed class LogitechProXTklDevice(
         SupportsHardwareSave = true,
         MaxFrameRateHz = 15,
         DeviceCategory = DeviceCategory.Peripheral,
-        DeviceRoleNote = "LIGHTSPEED Wireless Dongle · 046D:C547 (stop LampArray if overridden)",
-        HardwareSaveNote = "Commits static RGB effect to onboard memory slot."
+        DeviceRoleNote = $"HID++ 2.0 · 046D:{Descriptor.ProductId:X4} (slot 0x{_deviceIndex:X2})",
+        HardwareSaveNote = "Commits static RGB effect to onboard memory."
     };
 
-    protected override IReadOnlyList<RgbZoneInfo> BuildZones() =>
-    [
-        new("primary", "Keyboard Keys", 1, false),
-        new("logo", "Logo / Accent", 1, false)
-    ];
+    protected override IReadOnlyList<RgbZoneInfo> BuildZones()
+    {
+        if (_zoneCount <= 1)
+        {
+            return [new("primary", "Primary RGB", 1, false)];
+        }
+        if (_zoneCount == 2)
+        {
+            return
+            [
+                new("primary", "Primary Zone", 1, false),
+                new("secondary", "Logo / Accent", 1, false)
+            ];
+        }
+
+        var zones = new List<RgbZoneInfo>(_zoneCount);
+        for (var i = 0; i < _zoneCount; i++)
+        {
+            zones.Add(new RgbZoneInfo($"zone{i}", $"Zone {i + 1}", 1, false));
+        }
+        return zones;
+    }
 
     protected override void OnConnected(IHidDeviceStream stream)
     {
         _swControlEnabled = false;
-        ProbeReceiverSlots(stream);
+        RefreshFeatures(stream);
     }
 
     protected override void OnDisconnecting()
@@ -94,10 +256,10 @@ public sealed class LogitechProXTklDevice(
 
         if (_rgbFeatureIndex == 0 && _perKeyFeatureIndex == 0)
         {
-            ProbeReceiverSlots(stream);
+            RefreshFeatures(stream);
             if (_rgbFeatureIndex == 0 && _perKeyFeatureIndex == 0)
             {
-                throw new HidIoException(DeviceFailureKind.Disconnected, "PRO X TKL asleep or G HUB / LampArray holds HID++ RGB feature.");
+                throw new HidIoException(DeviceFailureKind.Disconnected, $"{_displayName} is asleep or G HUB / LampArray holds HID++ RGB feature.");
             }
         }
 
@@ -107,24 +269,22 @@ public sealed class LogitechProXTklDevice(
             _swControlEnabled = true;
         }
 
-        var c0 = frame.Colors[0];
-        var c1 = frame.Colors.Length > 1 ? frame.Colors[1] : c0;
-
         Span<byte> pkt = stackalloc byte[LogitechHidPPProtocol.LongReportLength];
 
         if (_rgbFeatureIndex != 0)
         {
-            // Per OpenRGB RGBController_LogitechHIDPP20: 0x8071 requires persist=true to commit live updates;
-            // 0x8070 supports ephemeral persist=false live writes.
+            // 0x8071 requires persist=true to commit live updates; 0x8070 supports volatile persist=false writes.
             var persist = _rgbFeaturePage != LogitechHidPPProtocol.FeatureRgbEffects;
-            LogitechHidPPProtocol.WriteSetZoneStatic(pkt, _deviceIndex, _rgbFeatureIndex, _rgbFeaturePage, 0x00, c0, persistToOnboard: persist);
-            WriteWithAck(stream, pkt);
-            LogitechHidPPProtocol.WriteSetZoneStatic(pkt, _deviceIndex, _rgbFeatureIndex, _rgbFeaturePage, 0x01, c1, persistToOnboard: persist);
-            WriteWithAck(stream, pkt);
+            for (byte z = 0; z < _zoneCount; z++)
+            {
+                var c = frame.Colors[Math.Min(z, frame.Colors.Length - 1)];
+                LogitechHidPPProtocol.WriteSetZoneStatic(pkt, _deviceIndex, _rgbFeatureIndex, _rgbFeaturePage, z, c, persistToOnboard: persist);
+                WriteWithAck(stream, pkt);
+            }
         }
         else if (_perKeyFeatureIndex != 0)
         {
-            LogitechHidPPProtocol.WritePerKeyRange(pkt, _deviceIndex, _perKeyFeatureIndex, 0x01, 0xFF, c0);
+            LogitechHidPPProtocol.WritePerKeyRange(pkt, _deviceIndex, _perKeyFeatureIndex, 0x01, 0xFF, frame.Colors[0]);
             stream.Write(pkt);
             LogitechHidPPProtocol.WritePerKeyFrameEnd(pkt, _deviceIndex, _perKeyFeatureIndex);
             stream.Write(pkt);
@@ -135,50 +295,46 @@ public sealed class LogitechProXTklDevice(
     {
         if (Stream is null)
         {
-            statusMessage = "Logitech LIGHTSPEED receiver is not connected.";
+            statusMessage = $"{_displayName} is not connected.";
             return false;
         }
 
         if (_rgbFeatureIndex == 0)
         {
-            ProbeReceiverSlots(Stream);
+            RefreshFeatures(Stream);
             if (_rgbFeatureIndex == 0)
             {
                 Thread.Sleep(60);
-                ProbeReceiverSlots(Stream);
+                RefreshFeatures(Stream);
             }
         }
         if (_rgbFeatureIndex == 0)
         {
-            statusMessage = "Could not resolve HID++ RGB feature (wake keyboard or pause LampArray/G HUB in Diagnostics).";
+            statusMessage = "Could not resolve HID++ RGB feature (wake device or pause LampArray/G HUB in Diagnostics).";
             return false;
         }
 
         var scaled = staticColor.Scale(brightness);
 
-        // Ensure 0x8071 RGB Effects control is active before writing persisted zone effects,
-        // and pace writes with HID++ ACK reads so LIGHTSPEED wireless never drops packets.
         ClaimSwControl(Stream, true);
         Span<byte> pkt = stackalloc byte[LogitechHidPPProtocol.LongReportLength];
-        LogitechHidPPProtocol.WriteSetZoneStatic(pkt, _deviceIndex, _rgbFeatureIndex, _rgbFeaturePage, 0x00, scaled, persistToOnboard: true);
-        WriteWithAck(Stream, pkt);
-        LogitechHidPPProtocol.WriteSetZoneStatic(pkt, _deviceIndex, _rgbFeatureIndex, _rgbFeaturePage, 0x01, scaled, persistToOnboard: true);
-        WriteWithAck(Stream, pkt);
+        for (byte z = 0; z < _zoneCount; z++)
+        {
+            LogitechHidPPProtocol.WriteSetZoneStatic(pkt, _deviceIndex, _rgbFeatureIndex, _rgbFeaturePage, z, scaled, persistToOnboard: true);
+            WriteWithAck(Stream, pkt);
+        }
 
         if (_rgbFeaturePage == LogitechHidPPProtocol.FeatureRgbEffects)
         {
-            // Legacy 0x8070 requires releasing SW control to display onboard firmware playback.
             ClaimSwControl(Stream, false);
             _swControlEnabled = false;
         }
         else
         {
-            // On 0x8071 (PRO X TKL), persist=true already commits the static color to flash.
-            // Releasing to mode=0x01/flags=0x00 reverts the keyboard back to its 0x8100 onboard/G-HUB profile!
             _swControlEnabled = true;
         }
 
-        statusMessage = $"Saved {scaled.ToHex()} static preset to PRO X TKL onboard memory (slot {_deviceIndex}).";
+        statusMessage = $"Saved {scaled.ToHex()} static preset to {_displayName} onboard memory.";
         return true;
     }
 
@@ -192,7 +348,6 @@ public sealed class LogitechProXTklDevice(
         }
         else
         {
-            // Keep flags=0x06 on 0x8071 so the firmware zone effect engine stays active while applying SetZoneStatic.
             WriteWithAck(stream, LogitechHidPPProtocol.BuildSetSwControl8071(_deviceIndex, _rgbFeatureIndex, enable ? (byte)0x03 : (byte)0x01, enable ? (byte)0x06 : (byte)0x00));
             if (enable)
             {
@@ -205,8 +360,6 @@ public sealed class LogitechProXTklDevice(
     {
         stream.Write(packet);
 
-        // Wait briefly for the matching HID++ 2.0 ACK (draining unsolicited events) using monotonic timing
-        // so back-to-back wireless LIGHTSPEED packets are never dropped or reordered.
         try
         {
             Span<byte> resp = stackalloc byte[LogitechHidPPProtocol.LongReportLength];
@@ -236,41 +389,147 @@ public sealed class LogitechProXTklDevice(
         catch { }
     }
 
-    private void ProbeReceiverSlots(IHidDeviceStream stream)
+    private void RefreshFeatures(IHidDeviceStream stream)
     {
-        _rgbFeatureIndex = 0;
-        _perKeyFeatureIndex = 0;
-        _rgbFeaturePage = 0;
+        var slots = _pinToSlot ? [_deviceIndex] : FallbackProbeSlots;
 
-        foreach (var slot in ProbeSlots)
+        // Try current device index first before scanning fallback slots.
+        var direct = ProbeSingleSlot(stream, _deviceIndex);
+        if (direct is not null)
         {
-            var idx8071 = QueryFeatureIndex(stream, slot, LogitechHidPPProtocol.FeatureRgbEffectsV2);
-            if (idx8071 > 0)
-            {
-                _deviceIndex = slot;
-                _rgbFeatureIndex = idx8071;
-                _rgbFeaturePage = LogitechHidPPProtocol.FeatureRgbEffectsV2;
-                _perKeyFeatureIndex = QueryFeatureIndex(stream, slot, LogitechHidPPProtocol.FeaturePerKeyV2);
-                return;
-            }
+            ApplyProbedSlot(direct.Value);
+            return;
+        }
 
-            var idx8070 = QueryFeatureIndex(stream, slot, LogitechHidPPProtocol.FeatureRgbEffects);
-            if (idx8070 > 0)
-            {
-                _deviceIndex = slot;
-                _rgbFeatureIndex = idx8070;
-                _rgbFeaturePage = LogitechHidPPProtocol.FeatureRgbEffects;
-                return;
-            }
+        if (_pinToSlot) return;
 
-            var idx8081 = QueryFeatureIndex(stream, slot, LogitechHidPPProtocol.FeaturePerKeyV2);
-            if (idx8081 > 0)
+        foreach (var slot in slots)
+        {
+            if (slot == _deviceIndex) continue;
+            var probed = ProbeSingleSlot(stream, slot);
+            if (probed is not null)
             {
-                _deviceIndex = slot;
-                _perKeyFeatureIndex = idx8081;
+                ApplyProbedSlot(probed.Value);
                 return;
             }
         }
+    }
+
+    private void ApplyProbedSlot(ProbedLogitechSlot slot)
+    {
+        _deviceIndex = slot.DeviceIndex;
+        _rgbFeatureIndex = slot.RgbFeatureIndex;
+        _rgbFeaturePage = slot.RgbFeaturePage;
+        _perKeyFeatureIndex = slot.PerKeyFeatureIndex;
+
+        if (!string.IsNullOrWhiteSpace(slot.DeviceName))
+        {
+            _displayName = slot.DeviceName;
+        }
+
+        var clampedZones = Math.Clamp(slot.ZoneCount, 1, 8);
+        if (clampedZones != _zoneCount)
+        {
+            _zoneCount = clampedZones;
+            InvalidateZones();
+        }
+    }
+
+    internal static ProbedLogitechSlot? ProbeSingleSlot(IHidDeviceStream stream, byte slot)
+    {
+        byte rgbIdx = 0;
+        ushort rgbPage = 0;
+        byte perKeyIdx = 0;
+
+        var idx8071 = QueryFeatureIndex(stream, slot, LogitechHidPPProtocol.FeatureRgbEffectsV2);
+        if (idx8071 > 0)
+        {
+            rgbIdx = idx8071;
+            rgbPage = LogitechHidPPProtocol.FeatureRgbEffectsV2;
+            perKeyIdx = QueryFeatureIndex(stream, slot, LogitechHidPPProtocol.FeaturePerKeyV2);
+        }
+        else
+        {
+            var idx8070 = QueryFeatureIndex(stream, slot, LogitechHidPPProtocol.FeatureRgbEffects);
+            if (idx8070 > 0)
+            {
+                rgbIdx = idx8070;
+                rgbPage = LogitechHidPPProtocol.FeatureRgbEffects;
+            }
+            else
+            {
+                var idx8081 = QueryFeatureIndex(stream, slot, LogitechHidPPProtocol.FeaturePerKeyV2);
+                if (idx8081 > 0)
+                {
+                    perKeyIdx = idx8081;
+                }
+            }
+        }
+
+        if (rgbIdx == 0 && perKeyIdx == 0)
+        {
+            return null;
+        }
+
+        var name = TryQueryDeviceName(stream, slot);
+        var zoneCount = rgbIdx > 0 ? QueryZoneCount(stream, slot, rgbIdx) : 1;
+        return new ProbedLogitechSlot(slot, rgbIdx, rgbPage, perKeyIdx, name, zoneCount);
+    }
+
+    private static string? TryQueryDeviceName(IHidDeviceStream stream, byte slot)
+    {
+        try
+        {
+            var nameFeatureIdx = QueryFeatureIndex(stream, slot, LogitechHidPPProtocol.FeatureDeviceName);
+            if (nameFeatureIdx == 0) return null;
+
+            Span<byte> req = stackalloc byte[LogitechHidPPProtocol.LongReportLength];
+            Span<byte> resp = stackalloc byte[LogitechHidPPProtocol.LongReportLength];
+            LogitechHidPPProtocol.WriteGetNameLength(req, slot, nameFeatureIdx);
+            if (!TryExchange(stream, slot, nameFeatureIdx, req, resp, 120)) return null;
+
+            var length = resp[4];
+            if (length == 0 || length > 64) return null;
+
+            var sb = new StringBuilder(length);
+            for (byte offset = 0; offset < length; offset += 16)
+            {
+                LogitechHidPPProtocol.WriteGetNameChunk(req, slot, nameFeatureIdx, offset);
+                if (!TryExchange(stream, slot, nameFeatureIdx, req, resp, 120)) break;
+
+                var chunkLen = Math.Min(16, length - offset);
+                for (var i = 0; i < chunkLen; i++)
+                {
+                    var b = resp[4 + i];
+                    if (b == 0) break;
+                    if (b >= 0x20 && b < 0x7F) sb.Append((char)b);
+                }
+            }
+
+            var result = sb.ToString().Trim();
+            return string.IsNullOrWhiteSpace(result) ? null : result;
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    private static int QueryZoneCount(IHidDeviceStream stream, byte slot, byte rgbFeatureIndex)
+    {
+        try
+        {
+            Span<byte> req = stackalloc byte[LogitechHidPPProtocol.LongReportLength];
+            Span<byte> resp = stackalloc byte[LogitechHidPPProtocol.LongReportLength];
+            LogitechHidPPProtocol.WriteGetRgbZoneCount(req, slot, rgbFeatureIndex);
+            if (TryExchange(stream, slot, rgbFeatureIndex, req, resp, 120) && resp[4] is > 0 and <= 8)
+            {
+                return resp[4];
+            }
+        }
+        catch { }
+
+        return 2;
     }
 
     private static byte QueryFeatureIndex(IHidDeviceStream stream, byte slot, ushort featureId)
@@ -280,32 +539,54 @@ public sealed class LogitechProXTklDevice(
             Span<byte> req = stackalloc byte[LogitechHidPPProtocol.LongReportLength];
             Span<byte> resp = stackalloc byte[LogitechHidPPProtocol.LongReportLength];
             LogitechHidPPProtocol.WriteGetFeatureIndex(req, slot, featureId);
-            stream.Write(req);
-
-            var startTicks = Stopwatch.GetTimestamp();
-            var budget = TimeSpan.FromMilliseconds(180);
-            var stepCap = TimeSpan.FromMilliseconds(50);
-
-            while (true)
+            if (TryExchange(stream, slot, 0x00, req, resp, 150))
             {
-                var remaining = budget - Stopwatch.GetElapsedTime(startTicks);
-                if (remaining <= TimeSpan.Zero) break;
-
-                var timeout = remaining > stepCap ? stepCap : remaining;
-                var read = stream.Read(resp, timeout);
-                if (read <= 0) break;
-
-                if (read >= 5 &&
-                    resp[0] == LogitechHidPPProtocol.ReportIdLong &&
-                    resp[1] == slot &&
-                    resp[2] == 0x00 &&
-                    (resp[3] & 0x0F) == LogitechHidPPProtocol.SoftwareId)
-                {
-                    return resp[4];
-                }
+                return resp[4];
             }
         }
         catch { }
         return 0;
     }
+
+    private static bool TryExchange(
+        IHidDeviceStream stream,
+        byte slot,
+        byte expectedFeatureIndex,
+        ReadOnlySpan<byte> req,
+        Span<byte> resp,
+        int budgetMs)
+    {
+        stream.Write(req);
+
+        var startTicks = Stopwatch.GetTimestamp();
+        var budget = TimeSpan.FromMilliseconds(budgetMs);
+        var stepCap = TimeSpan.FromMilliseconds(45);
+
+        while (true)
+        {
+            var remaining = budget - Stopwatch.GetElapsedTime(startTicks);
+            if (remaining <= TimeSpan.Zero) return false;
+
+            var timeout = remaining > stepCap ? stepCap : remaining;
+            var read = stream.Read(resp, timeout);
+            if (read <= 0) return false;
+
+            if (read >= 5 &&
+                resp[0] == LogitechHidPPProtocol.ReportIdLong &&
+                resp[1] == slot &&
+                (resp[2] == expectedFeatureIndex || resp[2] == 0xFF) &&
+                (resp[3] & 0x0F) == LogitechHidPPProtocol.SoftwareId)
+            {
+                return resp[2] != 0xFF;
+            }
+        }
+    }
 }
+
+/// <summary>
+/// Compatibility alias for existing tests and callers targeting Logitech LIGHTSPEED receivers.
+/// </summary>
+public sealed class LogitechProXTklDevice(
+    IHidDeviceEnumerator enumerator,
+    IHidDeviceDescriptor descriptor,
+    ModuleManifest manifest) : LogitechHidPPDevice(enumerator, descriptor, manifest, deviceIndex: 0x01, discoveredName: "PRO X TKL", zoneCount: 2);

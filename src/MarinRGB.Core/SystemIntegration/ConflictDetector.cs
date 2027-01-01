@@ -15,10 +15,13 @@ public sealed class ConflictDetector
     [
         ("SignalRgb.Service", "SignalRGB Service", "Competes for all USB RGB HID endpoints and fans"),
         ("ArmouryCrateService", "Armoury Crate Service", "Competes for ASUS Aura USB lighting"),
-        ("AsusFanControlService", "ASUS Fan Control Service", "Competes for NCT6798D motherboard fan headers"),
-        ("LGHUBUpdaterService", "Logitech G HUB Service", "May re-claim LIGHTSPEED HID++ device lighting"),
-        ("logi_lamparray_service", "Logitech LampArray Service", "Windows Dynamic Lighting override for PRO X TKL"),
-        ("Razer Game Manager Service 3", "Razer Game Manager", "May interfere with Razer Chroma HID control")
+        ("LightingService", "ASUS Aura LightingService", "Legacy ASUS Aura background RGB service"),
+        ("AsusFanControlService", "ASUS Fan Control Service", "Competes for motherboard fan headers"),
+        ("CorsairService", "Corsair iCUE Service", "Competes for Corsair USB lighting controllers"),
+        ("LGHUBUpdaterService", "Logitech G HUB Service", "May re-claim Logitech HID++ device lighting"),
+        ("logi_lamparray_service", "Logitech LampArray Service", "Windows Dynamic Lighting override for Logitech G devices"),
+        ("Razer Game Manager Service 3", "Razer Game Manager", "May interfere with Razer Chroma HID control"),
+        ("Razer Chroma SDK Service", "Razer Chroma SDK Service", "Competes for Razer Chroma USB lighting")
     ];
 
     public IReadOnlyList<ConflictingServiceInfo> Scan()

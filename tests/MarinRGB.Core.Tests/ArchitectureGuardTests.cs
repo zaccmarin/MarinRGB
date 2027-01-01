@@ -2,9 +2,11 @@ using System.Collections;
 using System.Reflection;
 using MarinRGB.Abstractions.Contracts;
 using MarinRGB.Core.Lighting;
+using MarinRGB.Module.ASRockPolychrome;
 using MarinRGB.Module.AsusAura;
 using MarinRGB.Module.BuiltInEffects;
 using MarinRGB.Module.CorsairNodePro;
+using MarinRGB.Module.GigabyteFusion;
 using MarinRGB.Module.HyperXQuadCast;
 using MarinRGB.Module.LibreHardwareMonitor;
 using MarinRGB.Module.LogitechHidPP;
@@ -22,6 +24,8 @@ public sealed class ArchitectureGuardTests
     [
         typeof(BuiltInEffectsModule).Assembly,
         typeof(AsusAuraModule).Assembly,
+        typeof(GigabyteFusionModule).Assembly,
+        typeof(ASRockPolychromeModule).Assembly,
         typeof(CorsairNodeProModule).Assembly,
         typeof(LogitechHidPPModule).Assembly,
         typeof(HyperXQuadCastModule).Assembly,

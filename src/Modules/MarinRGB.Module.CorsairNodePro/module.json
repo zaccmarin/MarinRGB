@@ -1,21 +1,21 @@
 {
   "id": "corsair-node-pro",
-  "name": "Corsair Lighting Node Pro",
-  "version": "1.0.0",
+  "name": "Corsair Lighting Controllers",
+  "version": "1.1.0",
   "minAbstractionsVersion": "1.0.0",
   "category": "RgbDevice",
   "lifecycleMode": "RuntimeToggleable",
   "assemblyName": "MarinRGB.Module.CorsairNodePro",
   "entryType": "MarinRGB.Module.CorsairNodePro.CorsairNodeProModule",
-  "description": "Direct USB HID driver for Corsair Lighting Node Pro (1B1C:0C0B) with channel presets, LED identifier, and hardware playback save.",
+  "description": "Direct USB HID driver for Corsair Lighting Node Pro, Commander Pro, Lighting Node Core, LS100, LT100, Obsidian 1000D, and SPEC-OMEGA RGB.",
   "capabilities": {
     "supportsDirectStreaming": true,
     "supportsHardwareSave": true,
     "keepAliveIntervalMs": 5000,
     "maxFrameRateHz": 30,
     "deviceCategory": "Controller",
-    "deviceRoleNote": "2-Channel ARGB Controller · 1B1C:0C0B",
-    "hardwareSaveNote": "Writes Hardware Static effect (0x34/0x35/0x38/0x33) for boot playback."
+    "deviceRoleNote": "Corsair Lighting Node / Commander Pro Family",
+    "hardwareSaveNote": "Writes Hardware Static effect for boot playback."
   },
   "safetyLimits": {
     "minWriteIntervalMs": 16,

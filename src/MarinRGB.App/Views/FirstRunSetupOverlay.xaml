@@ -157,14 +157,14 @@
                 </ItemsControl>
               </Border>
 
-              <TextBlock Text="Tip: If only part of your Corsair fans light up, open Devices → Corsair Lighting Node Pro and pick your fan preset or click Identify."
+              <TextBlock Text="Tip: If only part of your Corsair fans light up, open Devices → your Corsair controller and pick your fan preset or click Identify."
                          Style="{StaticResource MutedText}" TextWrapping="Wrap" />
             </StackPanel>
 
             <!-- STEP 3: Hardware Persistence & Finish -->
             <StackPanel Visibility="{Binding IsStep3, Converter={StaticResource BoolToVis}}">
               <TextBlock Text="Save Boot Fallback &amp; Finish" FontSize="{StaticResource FontSizeSubheading}" FontWeight="SemiBold" Margin="{StaticResource GapBottomXs}" />
-              <TextBlock Text="You can write your current static color directly into onboard memory on supported devices (ASUS Aura, Corsair Node Pro, Logitech PRO X TKL, HyperX QuadCast S, Radeon LED) so your rig boots straight into that color. When installed via the MSI, MarinRGB Hardware Service also applies software-only devices (Razer Goliathus) and fan curves automatically at boot."
+              <TextBlock Text="You can write your current static color directly into onboard memory on supported devices (ASUS Aura, Gigabyte RGB Fusion, ASRock Polychrome, Corsair controllers, Logitech G, HyperX microphones, Radeon RX 6000) so your PC boots straight into that color. When installed via the MSI, MarinRGB Hardware Service also applies software-controlled devices (Razer Chroma, HyperX keyboards/mice) and fan curves automatically at boot."
                          Style="{StaticResource SecondaryText}" TextWrapping="Wrap" Margin="{StaticResource GapBottomMd}" />
 
               <Button Content="Write All to ROM"

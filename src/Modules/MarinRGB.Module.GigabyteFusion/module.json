@@ -1,0 +1,28 @@
+{
+  "id": "gigabyte-fusion",
+  "name": "Gigabyte RGB Fusion 2.0 USB",
+  "version": "1.0.0",
+  "minAbstractionsVersion": "1.0.0",
+  "category": "RgbDevice",
+  "lifecycleMode": "RuntimeToggleable",
+  "assemblyName": "MarinRGB.Module.GigabyteFusion",
+  "entryType": "MarinRGB.Module.GigabyteFusion.GigabyteFusionModule",
+  "description": "Direct USB HID driver for Gigabyte and AORUS RGB Fusion 2.0 motherboards (ITE IT8297/IT8950/IT5702/IT5711).",
+  "capabilities": {
+    "supportsDirectStreaming": true,
+    "supportsHardwareSave": true,
+    "keepAliveIntervalMs": null,
+    "maxFrameRateHz": 20,
+    "deviceCategory": "Controller",
+    "deviceRoleNote": "Gigabyte / AORUS RGB Fusion 2.0 USB Controller",
+    "hardwareSaveNote": "Controller retains static zone configuration across reboots."
+  },
+  "safetyLimits": {
+    "minWriteIntervalMs": 30,
+    "maxConsecutiveErrorsBeforeTrip": 3,
+    "busLockScope": "ProcessLocal"
+  },
+  "defaultFeatureFlags": {
+    "enabled": true
+  }
+}

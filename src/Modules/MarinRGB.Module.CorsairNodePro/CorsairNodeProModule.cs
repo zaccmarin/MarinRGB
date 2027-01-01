@@ -23,23 +23,30 @@ public sealed class CorsairNodeProPlugin(IHidDeviceEnumerator enumerator, Module
 
     public IReadOnlyList<IRgbDevice> DiscoverDevices()
     {
-        var matches = enumerator.Enumerate(CorsairNodeProProtocol.VendorId, CorsairNodeProProtocol.ProductId);
-        var chosen = matches.FirstOrDefault(d => d.MaxOutputReportLength >= CorsairNodeProProtocol.ReportLength)
-                     ?? matches.FirstOrDefault();
+        var all = enumerator.EnumerateAll();
+        var grouped = all
+            .Where(d => d.VendorId == CorsairNodeProProtocol.VendorId && CorsairNodeProProtocol.TryGetProduct(d.ProductId, out _))
+            .GroupBy(d => d.ProductId);
 
-        if (chosen is null)
+        var devices = new List<IRgbDevice>();
+        foreach (var group in grouped)
         {
-            return Array.Empty<IRgbDevice>();
+            var chosen = group
+                .OrderByDescending(d => d.MaxOutputReportLength >= CorsairNodeProProtocol.ReportLength)
+                .FirstOrDefault(d => d.MaxOutputReportLength >= CorsairNodeProProtocol.ReportLength)
+                ?? group.FirstOrDefault();
+
+            if (chosen is not null && CorsairNodeProProtocol.TryGetProduct(group.Key, out var spec))
+            {
+                devices.Add(new CorsairNodeProDevice(enumerator, chosen, manifest, spec));
+            }
         }
 
-        return [new CorsairNodeProDevice(enumerator, chosen, manifest)];
+        return devices;
     }
 }
 
-public sealed class CorsairNodeProDevice(
-    IHidDeviceEnumerator enumerator,
-    IHidDeviceDescriptor descriptor,
-    ModuleManifest manifest) : HidRgbDeviceBase(enumerator, descriptor, manifest)
+public sealed class CorsairNodeProDevice : HidRgbDeviceBase
 {
     private static readonly IReadOnlyList<ModuleControlOption> PresetOptions =
     [
@@ -52,15 +59,43 @@ public sealed class CorsairNodeProDevice(
         new("custom", "Custom LED Count")
     ];
 
-    private int _ch1Leds = 48; // 3x LL120 default
-    private int _ch2Leds = 20; // 2x strips default
+    private readonly CorsairControllerSpec _spec;
+    private readonly string _deviceId;
+    private int _ch1Leds = 48;
+    private int _ch2Leds = 20;
     private string _ch1Preset = "ll_3";
     private string _ch2Preset = "strip_2";
     private bool _swModeInitialized;
 
-    public override string DeviceId => "corsair-node-pro-1b1c-0c0b";
+    public CorsairNodeProDevice(
+        IHidDeviceEnumerator enumerator,
+        IHidDeviceDescriptor descriptor,
+        ModuleManifest manifest)
+        : this(enumerator, descriptor, manifest, ResolveSpec(descriptor.ProductId))
+    {
+    }
+
+    public CorsairNodeProDevice(
+        IHidDeviceEnumerator enumerator,
+        IHidDeviceDescriptor descriptor,
+        ModuleManifest manifest,
+        CorsairControllerSpec spec)
+        : base(enumerator, descriptor, manifest)
+    {
+        _spec = spec;
+        _deviceId = descriptor.ProductId == CorsairNodeProProtocol.ProductId
+            ? "corsair-node-pro-1b1c-0c0b"
+            : $"corsair-1b1c-{descriptor.ProductId:x4}";
+    }
+
+    private static CorsairControllerSpec ResolveSpec(int productId) =>
+        CorsairNodeProProtocol.TryGetProduct(productId, out var spec)
+            ? spec
+            : new CorsairControllerSpec(productId, "Corsair Lighting Controller", 2);
+
+    public override string DeviceId => _deviceId;
     public override string ModuleId => CorsairNodeProModule.Id;
-    public override string DisplayName => "Corsair Lighting Node Pro";
+    public override string DisplayName => _spec.DisplayName;
     public override string Vendor => "Corsair";
     public override DeviceCategory Category => DeviceCategory.Controller;
 
@@ -71,25 +106,33 @@ public sealed class CorsairNodeProDevice(
         KeepAliveIntervalMs = 5000,
         MaxFrameRateHz = 30,
         DeviceCategory = DeviceCategory.Controller,
-        DeviceRoleNote = "2-Channel ARGB Controller · 1B1C:0C0B",
+        DeviceRoleNote = $"{_spec.ChannelCount}-Channel ARGB Controller · 1B1C:{Descriptor.ProductId:X4}",
         HardwareSaveNote = "Writes Hardware Static effect for boot playback."
     };
 
     protected override IReadOnlyList<RgbZoneInfo> BuildZones() =>
-    [
-        new("ch1", "Channel 1", _ch1Leds, true),
-        new("ch2", "Channel 2", _ch2Leds, true)
-    ];
+        _spec.ChannelCount == 1
+            ? [new("ch1", "Channel 1", _ch1Leds, true)]
+            : [new("ch1", "Channel 1", _ch1Leds, true), new("ch2", "Channel 2", _ch2Leds, true)];
 
-    protected override IReadOnlyList<ModuleControlDescriptor> BuildControlDescriptors() =>
-    [
-        new("ch1_preset", "Channel 1 Preset", "Channel 1", ControlKind.Select, Options: PresetOptions, DefaultValue: _ch1Preset),
-        new("ch1_leds", "Channel 1 LEDs", "Channel 1", ControlKind.Slider, "LEDs", 0, 96, 1, DefaultValue: _ch1Leds.ToString()),
-        new("ch1_identify", "Identify Channel 1", "Channel 1", ControlKind.ActionButton, ActionHint: "Pulses white across configured LEDs"),
-        new("ch2_preset", "Channel 2 Preset", "Channel 2", ControlKind.Select, Options: PresetOptions, DefaultValue: _ch2Preset),
-        new("ch2_leds", "Channel 2 LEDs", "Channel 2", ControlKind.Slider, "LEDs", 0, 96, 1, DefaultValue: _ch2Leds.ToString()),
-        new("ch2_identify", "Identify Channel 2", "Channel 2", ControlKind.ActionButton, ActionHint: "Pulses white across configured LEDs")
-    ];
+    protected override IReadOnlyList<ModuleControlDescriptor> BuildControlDescriptors()
+    {
+        var list = new List<ModuleControlDescriptor>
+        {
+            new("ch1_preset", "Channel 1 Preset", "Channel 1", ControlKind.Select, Options: PresetOptions, DefaultValue: _ch1Preset),
+            new("ch1_leds", "Channel 1 LEDs", "Channel 1", ControlKind.Slider, "LEDs", 0, 96, 1, DefaultValue: _ch1Leds.ToString()),
+            new("ch1_identify", "Identify Channel 1", "Channel 1", ControlKind.ActionButton, ActionHint: "Pulses white across configured LEDs")
+        };
+
+        if (_spec.ChannelCount >= 2)
+        {
+            list.Add(new("ch2_preset", "Channel 2 Preset", "Channel 2", ControlKind.Select, Options: PresetOptions, DefaultValue: _ch2Preset));
+            list.Add(new("ch2_leds", "Channel 2 LEDs", "Channel 2", ControlKind.Slider, "LEDs", 0, 96, 1, DefaultValue: _ch2Leds.ToString()));
+            list.Add(new("ch2_identify", "Identify Channel 2", "Channel 2", ControlKind.ActionButton, ActionHint: "Pulses white across configured LEDs"));
+        }
+
+        return list;
+    }
 
     protected override void OnConnected(IHidDeviceStream stream) => _swModeInitialized = false;
     protected override void OnDisconnecting() => _swModeInitialized = false;
@@ -103,16 +146,23 @@ public sealed class CorsairNodeProDevice(
         {
             stream.Write(CorsairNodeProProtocol.BuildReset(0));
             stream.Write(CorsairNodeProProtocol.BuildPortMode(0, CorsairNodeProProtocol.PortModeSoftwarePlayback));
-            stream.Write(CorsairNodeProProtocol.BuildReset(1));
-            stream.Write(CorsairNodeProProtocol.BuildPortMode(1, CorsairNodeProProtocol.PortModeSoftwarePlayback));
+            if (_spec.ChannelCount >= 2)
+            {
+                stream.Write(CorsairNodeProProtocol.BuildReset(1));
+                stream.Write(CorsairNodeProProtocol.BuildPortMode(1, CorsairNodeProProtocol.PortModeSoftwarePlayback));
+            }
             _swModeInitialized = true;
         }
 
         var ch1Color = frame.Colors[0];
-        var ch2Color = frame.Colors.Length > 1 ? frame.Colors[1] : ch1Color;
-
         WriteUniformChannel(stream, 0, _ch1Leds, ch1Color);
-        WriteUniformChannel(stream, 1, _ch2Leds, ch2Color);
+
+        if (_spec.ChannelCount >= 2)
+        {
+            var ch2Color = frame.Colors.Length > 1 ? frame.Colors[1] : ch1Color;
+            WriteUniformChannel(stream, 1, _ch2Leds, ch2Color);
+        }
+
         stream.Write(CorsairNodeProProtocol.CommitPacketSpan);
     }
 
@@ -120,18 +170,23 @@ public sealed class CorsairNodeProDevice(
     {
         if (Stream is null)
         {
-            statusMessage = "Corsair Lighting Node Pro is not connected.";
+            statusMessage = $"{_spec.DisplayName} is not connected.";
             return false;
         }
 
         var scaled = staticColor.Scale(brightness);
 
         SaveChannelHardware(Stream, 0, _ch1Leds, scaled);
-        SaveChannelHardware(Stream, 1, _ch2Leds, scaled);
+        if (_spec.ChannelCount >= 2)
+        {
+            SaveChannelHardware(Stream, 1, _ch2Leds, scaled);
+        }
         Stream.Write(CorsairNodeProProtocol.CommitPacketSpan);
         _swModeInitialized = false;
 
-        statusMessage = $"Saved {scaled.ToHex()} hardware playback to Lighting Node Pro (Ch1={_ch1Leds}, Ch2={_ch2Leds} LEDs).";
+        statusMessage = _spec.ChannelCount >= 2
+            ? $"Saved {scaled.ToHex()} hardware playback to {_spec.DisplayName} (Ch1={_ch1Leds}, Ch2={_ch2Leds} LEDs)."
+            : $"Saved {scaled.ToHex()} hardware playback to {_spec.DisplayName} ({_ch1Leds} LEDs).";
         return true;
     }
 
@@ -202,7 +257,7 @@ public sealed class CorsairNodeProDevice(
             return true;
         }
 
-        if (string.Equals(actionKey, "ch2_identify", StringComparison.OrdinalIgnoreCase))
+        if (_spec.ChannelCount >= 2 && string.Equals(actionKey, "ch2_identify", StringComparison.OrdinalIgnoreCase))
         {
             IdentifyChannel(Stream, 1, _ch2Leds);
             statusMessage = $"Identified Channel 2 ({_ch2Leds} LEDs).";
@@ -224,8 +279,6 @@ public sealed class CorsairNodeProDevice(
 
     private static void SaveChannelHardware(IHidDeviceStream stream, byte channel, int ledCount, RgbColor color)
     {
-        // Order matches OpenRGB CorsairLightingNodeController::SetChannelEffect:
-        // Reset (0x37) -> Begin (0x34) -> PortState HARDWARE (0x38 0x01) -> EffectConfig (0x35)
         stream.Write(CorsairNodeProProtocol.BuildReset(channel));
         stream.Write(CorsairNodeProProtocol.BuildClear(channel));
         stream.Write(CorsairNodeProProtocol.BuildPortMode(channel, CorsairNodeProProtocol.PortModeHardwarePlayback));

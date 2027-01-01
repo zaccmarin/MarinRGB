@@ -23,31 +23,98 @@ public sealed class HyperXQuadCastPlugin(IHidDeviceEnumerator enumerator, Module
 
     public IReadOnlyList<IRgbDevice> DiscoverDevices()
     {
-        // Only query the RGB HID PID (0x171F), never the audio PID (0x171D).
-        var matches = enumerator.Enumerate(HyperXQuadCastProtocol.VendorId, HyperXQuadCastProtocol.RgbProductId);
-        var chosen = matches
-            .OrderByDescending(d => d.MaxFeatureReportLength >= HyperXQuadCastProtocol.ReportLength)
-            .ThenByDescending(d => d.DevicePath.Contains("MI_00", StringComparison.OrdinalIgnoreCase))
-            .FirstOrDefault(d => d.MaxFeatureReportLength >= HyperXQuadCastProtocol.ReportLength)
-            ?? matches.FirstOrDefault();
+        var all = enumerator.EnumerateAll();
+        var grouped = all
+            .Where(d => HyperXQuadCastProtocol.TryGetProduct(d.VendorId, d.ProductId, out _))
+            .GroupBy(d => (d.VendorId, d.ProductId));
 
-        if (chosen is null)
+        var devices = new List<IRgbDevice>();
+        foreach (var group in grouped)
         {
-            return Array.Empty<IRgbDevice>();
+            if (!HyperXQuadCastProtocol.TryGetProduct(group.Key.VendorId, group.Key.ProductId, out var spec))
+            {
+                continue;
+            }
+
+            var chosen = SelectBestInterface(group, spec);
+            if (chosen is null) continue;
+
+            IRgbDevice dev = spec.Family switch
+            {
+                HyperXDeviceFamily.Microphone => new HyperXQuadCastDevice(enumerator, chosen, manifest, spec),
+                HyperXDeviceFamily.AlloyKeyboard => new HyperXAlloyKeyboardDevice(enumerator, chosen, manifest, spec),
+                HyperXDeviceFamily.PulsefireSurge => new HyperXPulsefireMouseDevice(enumerator, chosen, manifest, spec),
+                HyperXDeviceFamily.PulsefireFpsCore => new HyperXPulsefireMouseDevice(enumerator, chosen, manifest, spec),
+                HyperXDeviceFamily.PulsefireHaste => new HyperXPulsefireMouseDevice(enumerator, chosen, manifest, spec),
+                _ => new HyperXQuadCastDevice(enumerator, chosen, manifest, spec)
+            };
+
+            devices.Add(dev);
         }
 
-        return [new HyperXQuadCastDevice(enumerator, chosen, manifest)];
+        return devices;
+    }
+
+    private static IHidDeviceDescriptor? SelectBestInterface(IEnumerable<IHidDeviceDescriptor> group, HyperXProductSpec spec)
+    {
+        var requiredLen = spec.Family is HyperXDeviceFamily.PulsefireSurge or HyperXDeviceFamily.PulsefireFpsCore
+            ? HyperXQuadCastProtocol.LegacyMouseReportLength
+            : HyperXQuadCastProtocol.ReportLength;
+
+        var preferredInterface = spec.Family switch
+        {
+            HyperXDeviceFamily.Microphone => "MI_00",
+            HyperXDeviceFamily.AlloyKeyboard => "MI_03",
+            HyperXDeviceFamily.PulsefireSurge => "MI_01",
+            HyperXDeviceFamily.PulsefireFpsCore => "MI_01",
+            HyperXDeviceFamily.PulsefireHaste => "MI_03",
+            _ => "MI_00"
+        };
+
+        return group
+            .OrderByDescending(d => d.MaxFeatureReportLength >= requiredLen)
+            .ThenByDescending(d => d.DevicePath.Contains(preferredInterface, StringComparison.OrdinalIgnoreCase))
+            .ThenByDescending(d => d.DevicePath.Contains("MI_00", StringComparison.OrdinalIgnoreCase))
+            .FirstOrDefault(d => d.MaxFeatureReportLength >= requiredLen)
+            ?? group.FirstOrDefault();
     }
 }
 
-public sealed class HyperXQuadCastDevice(
-    IHidDeviceEnumerator enumerator,
-    IHidDeviceDescriptor descriptor,
-    ModuleManifest manifest) : HidRgbDeviceBase(enumerator, descriptor, manifest)
+public sealed class HyperXQuadCastDevice : HidRgbDeviceBase
 {
-    public override string DeviceId => "hyperx-quadcast-s-0951-171f";
+    private readonly HyperXProductSpec _spec;
+    private readonly string _deviceId;
+
+    public HyperXQuadCastDevice(
+        IHidDeviceEnumerator enumerator,
+        IHidDeviceDescriptor descriptor,
+        ModuleManifest manifest)
+        : this(enumerator, descriptor, manifest, ResolveSpec(descriptor))
+    {
+    }
+
+    public HyperXQuadCastDevice(
+        IHidDeviceEnumerator enumerator,
+        IHidDeviceDescriptor descriptor,
+        ModuleManifest manifest,
+        HyperXProductSpec spec)
+        : base(enumerator, descriptor, manifest)
+    {
+        _spec = spec;
+        _deviceId = descriptor.VendorId == HyperXQuadCastProtocol.VendorId &&
+                    descriptor.ProductId == HyperXQuadCastProtocol.RgbProductId
+            ? "hyperx-quadcast-s-0951-171f"
+            : $"hyperx-mic-{descriptor.VendorId:x4}-{descriptor.ProductId:x4}";
+    }
+
+    private static HyperXProductSpec ResolveSpec(IHidDeviceDescriptor d) =>
+        HyperXQuadCastProtocol.TryGetProduct(d.VendorId, d.ProductId, out var spec)
+            ? spec
+            : new HyperXProductSpec(d.VendorId, d.ProductId, "HyperX QuadCast S", HyperXDeviceFamily.Microphone);
+
+    public override string DeviceId => _deviceId;
     public override string ModuleId => HyperXQuadCastModule.Id;
-    public override string DisplayName => "HyperX QuadCast S";
+    public override string DisplayName => _spec.DisplayName;
     public override string Vendor => "HyperX";
     public override DeviceCategory Category => DeviceCategory.Peripheral;
 
@@ -58,7 +125,7 @@ public sealed class HyperXQuadCastDevice(
         KeepAliveIntervalMs = 120,
         MaxFrameRateHz = 12,
         DeviceCategory = DeviceCategory.Peripheral,
-        DeviceRoleNote = "RGB HID Feature · Audio PID 171D Filtered",
+        DeviceRoleNote = $"HyperX Microphone RGB · {Descriptor.VendorId:X4}:{Descriptor.ProductId:X4}",
         HardwareSaveNote = "Commits static 2-zone color preset to microphone onboard memory."
     };
 
@@ -82,13 +149,12 @@ public sealed class HyperXQuadCastDevice(
     {
         if (Stream is null)
         {
-            statusMessage = "HyperX QuadCast S is not connected.";
+            statusMessage = $"{_spec.DisplayName} is not connected.";
             return false;
         }
 
         var scaled = staticColor.Scale(brightness);
 
-        // OpenRGB HyperXMicrophoneController::SaveColors transaction
         SendFeaturePause(Stream, HyperXQuadCastProtocol.BuildRegisterPacket(HyperXQuadCastProtocol.RegSaveStart, 1, 0));
         SendFeaturePause(Stream, HyperXQuadCastProtocol.BuildDirectColorPacket(scaled, scaled));
         SendFeaturePause(Stream, HyperXQuadCastProtocol.BuildRegisterPacket(HyperXQuadCastProtocol.RegPostSave, 0, 0));
@@ -97,7 +163,7 @@ public sealed class HyperXQuadCastDevice(
         SendFeaturePause(Stream, HyperXQuadCastProtocol.BuildRegisterPacket(HyperXQuadCastProtocol.RegPostSave, 0, 0));
         SendDirectSequence(Stream, scaled, scaled);
 
-        statusMessage = $"Saved {scaled.ToHex()} static preset to QuadCast S onboard memory.";
+        statusMessage = $"Saved {scaled.ToHex()} static preset to {_spec.DisplayName} onboard memory.";
         return true;
     }
 
@@ -114,5 +180,130 @@ public sealed class HyperXQuadCastDevice(
     {
         stream.SetFeature(packet);
         Thread.Sleep(15);
+    }
+}
+
+public sealed class HyperXAlloyKeyboardDevice(
+    IHidDeviceEnumerator enumerator,
+    IHidDeviceDescriptor descriptor,
+    ModuleManifest manifest,
+    HyperXProductSpec spec) : HidRgbDeviceBase(enumerator, descriptor, manifest)
+{
+    public override string DeviceId => $"hyperx-kb-{Descriptor.VendorId:x4}-{Descriptor.ProductId:x4}";
+    public override string ModuleId => HyperXQuadCastModule.Id;
+    public override string DisplayName => spec.DisplayName;
+    public override string Vendor => "HyperX";
+    public override DeviceCategory Category => DeviceCategory.Peripheral;
+
+    protected override DeviceCapabilityDescriptor CreateDefaultCapabilities() => new()
+    {
+        SupportsDirectStreaming = true,
+        SupportsHardwareSave = false,
+        KeepAliveIntervalMs = 50,
+        MaxFrameRateHz = 20,
+        DeviceCategory = DeviceCategory.Peripheral,
+        DeviceRoleNote = $"HyperX Keyboard Direct RGB · {Descriptor.VendorId:X4}:{Descriptor.ProductId:X4}",
+        HardwareSaveNote = "Direct software mode; re-applied automatically by MarinRGB."
+    };
+
+    protected override IReadOnlyList<RgbZoneInfo> BuildZones() =>
+    [
+        new("keys", "Keyboard Backlight", 1, false)
+    ];
+
+    public override void ApplyFrame(RenderFrame frame)
+    {
+        var stream = RequireStream();
+        if (frame.IsEmpty) return;
+
+        var color = frame.Colors[0];
+        Span<byte> buf = stackalloc byte[HyperXQuadCastProtocol.ReportLength];
+
+        HyperXQuadCastProtocol.WriteKeyboardDirectInitPacket(buf, spec.KeyboardInitByte9);
+        stream.SetFeature(buf);
+
+        var packetCount = Math.Max(1, spec.KeyboardPacketCount);
+        HyperXQuadCastProtocol.WriteKeyboardUniformColorPacket(buf, color, 16);
+        for (var i = 0; i < packetCount; i++)
+        {
+            stream.SetFeature(buf);
+        }
+    }
+
+    public override bool TrySaveHardwareFallback(RgbColor staticColor, double brightness, out string statusMessage)
+    {
+        statusMessage = $"Direct software mode only on {spec.DisplayName}; re-applied automatically by MarinRGB.";
+        return false;
+    }
+}
+
+public sealed class HyperXPulsefireMouseDevice(
+    IHidDeviceEnumerator enumerator,
+    IHidDeviceDescriptor descriptor,
+    ModuleManifest manifest,
+    HyperXProductSpec spec) : HidRgbDeviceBase(enumerator, descriptor, manifest)
+{
+    public override string DeviceId => $"hyperx-mouse-{Descriptor.VendorId:x4}-{Descriptor.ProductId:x4}";
+    public override string ModuleId => HyperXQuadCastModule.Id;
+    public override string DisplayName => spec.DisplayName;
+    public override string Vendor => "HyperX";
+    public override DeviceCategory Category => DeviceCategory.Peripheral;
+
+    protected override DeviceCapabilityDescriptor CreateDefaultCapabilities() => new()
+    {
+        SupportsDirectStreaming = true,
+        SupportsHardwareSave = false,
+        KeepAliveIntervalMs = spec.Family == HyperXDeviceFamily.PulsefireHaste ? 250 : 500,
+        MaxFrameRateHz = 20,
+        DeviceCategory = DeviceCategory.Peripheral,
+        DeviceRoleNote = $"HyperX Mouse RGB · {Descriptor.VendorId:X4}:{Descriptor.ProductId:X4}",
+        HardwareSaveNote = "Direct software mode; re-applied automatically by MarinRGB."
+    };
+
+    protected override IReadOnlyList<RgbZoneInfo> BuildZones() =>
+        spec.Family == HyperXDeviceFamily.PulsefireSurge
+            ? [new("ring", "360° Light Ring", 32, true), new("logo", "Logo", 1, false)]
+            : [new("primary", "Mouse RGB", 1, false)];
+
+    public override void ApplyFrame(RenderFrame frame)
+    {
+        var stream = RequireStream();
+        if (frame.IsEmpty) return;
+
+        var c0 = frame.Colors[0];
+        var c1 = frame.Colors.Length > 1 ? frame.Colors[1] : c0;
+
+        switch (spec.Family)
+        {
+            case HyperXDeviceFamily.PulsefireSurge:
+            {
+                Span<byte> buf = stackalloc byte[HyperXQuadCastProtocol.LegacyMouseReportLength];
+                HyperXQuadCastProtocol.WritePulsefireSurgePacket(buf, c0, c1);
+                stream.SetFeature(buf);
+                break;
+            }
+            case HyperXDeviceFamily.PulsefireFpsCore:
+            {
+                Span<byte> buf = stackalloc byte[HyperXQuadCastProtocol.LegacyMouseReportLength];
+                HyperXQuadCastProtocol.WritePulsefireFpsCorePacket(buf, c0);
+                stream.SetFeature(buf);
+                break;
+            }
+            case HyperXDeviceFamily.PulsefireHaste:
+            {
+                Span<byte> buf = stackalloc byte[HyperXQuadCastProtocol.ReportLength];
+                HyperXQuadCastProtocol.WritePulsefireHasteSetupPacket(buf);
+                stream.SetFeature(buf);
+                HyperXQuadCastProtocol.WritePulsefireHasteColorPacket(buf, c0);
+                stream.SetFeature(buf);
+                break;
+            }
+        }
+    }
+
+    public override bool TrySaveHardwareFallback(RgbColor staticColor, double brightness, out string statusMessage)
+    {
+        statusMessage = $"Direct software mode only on {spec.DisplayName}; re-applied automatically by MarinRGB.";
+        return false;
     }
 }

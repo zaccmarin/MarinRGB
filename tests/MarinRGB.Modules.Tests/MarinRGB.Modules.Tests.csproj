@@ -13,6 +13,8 @@
     <ProjectReference Include="..\..\src\MarinRGB.Abstractions\MarinRGB.Abstractions.csproj" />
     <ProjectReference Include="..\..\src\Modules\MarinRGB.Module.BuiltInEffects\MarinRGB.Module.BuiltInEffects.csproj" />
     <ProjectReference Include="..\..\src\Modules\MarinRGB.Module.AsusAura\MarinRGB.Module.AsusAura.csproj" />
+    <ProjectReference Include="..\..\src\Modules\MarinRGB.Module.GigabyteFusion\MarinRGB.Module.GigabyteFusion.csproj" />
+    <ProjectReference Include="..\..\src\Modules\MarinRGB.Module.ASRockPolychrome\MarinRGB.Module.ASRockPolychrome.csproj" />
     <ProjectReference Include="..\..\src\Modules\MarinRGB.Module.CorsairNodePro\MarinRGB.Module.CorsairNodePro.csproj" />
     <ProjectReference Include="..\..\src\Modules\MarinRGB.Module.LogitechHidPP\MarinRGB.Module.LogitechHidPP.csproj" />
     <ProjectReference Include="..\..\src\Modules\MarinRGB.Module.HyperXQuadCast\MarinRGB.Module.HyperXQuadCast.csproj" />
