@@ -150,7 +150,9 @@ jobs:
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
         run: |
+          $repo = $env:GH_REPO
           $tag = "${{ needs.build.outputs.tag }}"
           $version = "${{ needs.build.outputs.version }}"
           $msiName = "${{ needs.build.outputs.msi-name }}"
@@ -180,18 +182,18 @@ jobs:
 
           $prevEap = $ErrorActionPreference
           $ErrorActionPreference = 'Continue'
-          gh release view $tag *> $null
+          gh release view $tag --repo $repo *> $null
           $releaseExists = ($LASTEXITCODE -eq 0)
           $ErrorActionPreference = $prevEap
 
           if ($releaseExists) {
-            gh release upload $tag $msiPath $sumsPath --clobber
+            gh release upload $tag $msiPath $sumsPath --repo $repo --clobber
             if ($LASTEXITCODE -ne 0) { throw "gh release upload failed with exit code $LASTEXITCODE" }
-            gh release edit $tag --notes-file $notesFile
+            gh release edit $tag --repo $repo --notes-file $notesFile
             if ($LASTEXITCODE -ne 0) { throw "gh release edit failed with exit code $LASTEXITCODE" }
           }
           else {
-            $argsList = @("release", "create", $tag, $msiPath, $sumsPath, "--title", "MarinRGB v$version", "--notes-file", $notesFile, "--target", "${{ github.sha }}")
+            $argsList = @("release", "create", $tag, $msiPath, $sumsPath, "--repo", $repo, "--title", "MarinRGB v$version", "--notes-file", $notesFile, "--target", "${{ github.sha }}")
             if ($isDraft) { $argsList += "--draft" }
             & gh @argsList
             if ($LASTEXITCODE -ne 0) { throw "gh release create failed with exit code $LASTEXITCODE" }
@@ -225,19 +227,22 @@ jobs:
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
         run: |
+          $repo = $env:GH_REPO
           $tag = "${{ needs.build.outputs.tag }}"
           $version = "${{ needs.build.outputs.version }}"
           $msiName = "${{ needs.build.outputs.msi-name }}"
           $msiPath = ".\unsigned-release\$msiName"
           $sumsPath = ".\unsigned-release\SHA256SUMS.txt"
+          $isDraft = -not ("${{ github.event_name }}" -eq "workflow_dispatch" -and "${{ inputs.draft }}" -eq "false")
 
           $notes = @"
-          ## MarinRGB v$version (Unsigned Draft)
+          ## MarinRGB v$version (Unsigned $(if ($isDraft) { 'Draft' } else { 'Pre-release' }))
 
           > **Note:** SignPath signing is not yet enabled (`vars.SIGNPATH_ENABLED != 'true'`).
-          > This draft release contains an **unsigned** installer strictly for private pipeline verification.
-          > Once the repository is public and SignPath Foundation credentials are configured, set repository variable `SIGNPATH_ENABLED=true` to automatically sign and publish official releases.
+          > This release contains an **unsigned** installer while SignPath Foundation enrollment is pending.
+          > Once SignPath Foundation is enabled (`SIGNPATH_ENABLED=true`), official releases will be Authenticode-signed automatically.
           "@
 
           $notesFile = ".\unsigned-release\release-notes.md"
@@ -245,21 +250,30 @@ jobs:
 
           $prevEap = $ErrorActionPreference
           $ErrorActionPreference = 'Continue'
-          gh release view $tag *> $null
+          gh release view $tag --repo $repo *> $null
           $releaseExists = ($LASTEXITCODE -eq 0)
           $ErrorActionPreference = $prevEap
 
           if ($releaseExists) {
-            gh release upload $tag $msiPath $sumsPath --clobber
+            gh release upload $tag $msiPath $sumsPath --repo $repo --clobber
             if ($LASTEXITCODE -ne 0) { throw "gh release upload failed with exit code $LASTEXITCODE" }
-            gh release edit $tag --notes-file $notesFile
+            gh release edit $tag --repo $repo --notes-file $notesFile
             if ($LASTEXITCODE -ne 0) { throw "gh release edit failed with exit code $LASTEXITCODE" }
           }
           else {
-            gh release create $tag $msiPath $sumsPath `
-              --title "MarinRGB v$version (Unsigned Draft)" `
-              --notes-file $notesFile `
-              --target "${{ github.sha }}" `
-              --draft
+            $argsList = @(
+              "release", "create", $tag, $msiPath, $sumsPath,
+              "--repo", $repo,
+              "--title", "MarinRGB v$version (Unsigned $(if ($isDraft) { 'Draft' } else { 'Pre-release' }))",
+              "--notes-file", $notesFile,
+              "--target", "${{ github.sha }}"
+            )
+            if ($isDraft) {
+              $argsList += "--draft"
+            }
+            else {
+              $argsList += "--prerelease"
+            }
+            & gh @argsList
             if ($LASTEXITCODE -ne 0) { throw "gh release create failed with exit code $LASTEXITCODE" }
           }
