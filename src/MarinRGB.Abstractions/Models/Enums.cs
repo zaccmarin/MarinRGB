@@ -58,6 +58,15 @@ public enum FanControlMode
     BiosAuto
 }
 
+public enum CoolingPresetMode
+{
+    Quiet,
+    Balanced,
+    Performance,
+    Custom,
+    BiosAuto
+}
+
 public enum ControlKind
 {
     Slider,

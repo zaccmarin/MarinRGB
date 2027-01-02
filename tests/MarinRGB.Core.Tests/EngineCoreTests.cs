@@ -480,4 +480,105 @@ public sealed class EngineCoreTests
             if (File.Exists(tempFile)) File.Delete(tempFile);
         }
     }
+
+    [Fact]
+    public void CoolingPresetBuilder_PreservesSensorsAndHardwareSafeFloors()
+    {
+        var cpuCfg = new FanCurveConfig
+        {
+            ControlId = "fan-cpu",
+            HardwareName = "CPU Fan",
+            SensorId = "cpu:package",
+            MinSafetyFloorPercent = 20
+        };
+        var pumpCfg = new FanCurveConfig
+        {
+            ControlId = "fan-pump",
+            HardwareName = "AIO Water Pump",
+            SensorId = "cpu:package",
+            MinSafetyFloorPercent = 20
+        };
+        var caseCfg = new FanCurveConfig
+        {
+            ControlId = "fan-case",
+            HardwareName = "Chassis Fan #1",
+            SensorId = CoolingEngine.VirtualMaxCpuGpuId,
+            MinSafetyFloorPercent = 32
+        };
+
+        CoolingPresetBuilder.ApplyPreset(cpuCfg, CoolingPresetMode.Quiet, recommendedMinFloor: 25);
+        CoolingPresetBuilder.ApplyPreset(pumpCfg, CoolingPresetMode.Quiet, recommendedMinFloor: 40);
+        CoolingPresetBuilder.ApplyPreset(caseCfg, CoolingPresetMode.Quiet, recommendedMinFloor: 20);
+
+        // Sensor bindings must never be overwritten
+        Assert.Equal("cpu:package", cpuCfg.SensorId);
+        Assert.Equal(CoolingEngine.VirtualMaxCpuGpuId, caseCfg.SensorId);
+
+        // Safe floors must be preserved and respected by every curve point
+        Assert.True(cpuCfg.MinSafetyFloorPercent >= 25);
+        Assert.True(pumpCfg.MinSafetyFloorPercent >= 40);
+        Assert.True(caseCfg.MinSafetyFloorPercent >= 32);
+        Assert.All(cpuCfg.Points, p => Assert.True(p.DutyPercent >= cpuCfg.MinSafetyFloorPercent));
+        Assert.All(pumpCfg.Points, p => Assert.True(p.DutyPercent >= pumpCfg.MinSafetyFloorPercent));
+        Assert.All(caseCfg.Points, p => Assert.True(p.DutyPercent >= caseCfg.MinSafetyFloorPercent));
+
+        // Hardware-aware differentiation: Pump & CPU stay above standard case idle cooling curve
+        var caseAt55 = FanCurveEvaluator.InterpolateCurve(caseCfg.Points, 55);
+        var cpuAt55 = FanCurveEvaluator.InterpolateCurve(cpuCfg.Points, 55);
+        var pumpAt55 = FanCurveEvaluator.InterpolateCurve(pumpCfg.Points, 55);
+        Assert.True(cpuAt55 > caseAt55);
+        Assert.True(pumpAt55 > cpuAt55);
+    }
+
+    [Fact]
+    public void CoolingPresetBuilder_InferPresetMode_PreservesLegacyCustomCurves()
+    {
+        var emptyProfile = new AppProfile();
+        Assert.Equal(CoolingPresetMode.Balanced, CoolingPresetBuilder.InferPresetMode(emptyProfile));
+
+        var legacyCustom = new AppProfile();
+        legacyCustom.FanCurves["fan1"] = new FanCurveConfig { ControlId = "fan1", Enabled = true, Mode = FanControlMode.Curve };
+        Assert.Equal(CoolingPresetMode.Custom, CoolingPresetBuilder.InferPresetMode(legacyCustom));
+
+        var legacyBios = new AppProfile();
+        legacyBios.FanCurves["fan1"] = new FanCurveConfig { ControlId = "fan1", Enabled = false, Mode = FanControlMode.BiosAuto };
+        Assert.Equal(CoolingPresetMode.BiosAuto, CoolingPresetBuilder.InferPresetMode(legacyBios));
+
+        legacyCustom.CoolingPreset = CoolingPresetMode.Quiet;
+        Assert.Equal(CoolingPresetMode.Quiet, CoolingPresetBuilder.InferPresetMode(legacyCustom));
+    }
+
+    [Fact]
+    public void ProfileStore_PreservesZoneAliasesAndCoolingPreset()
+    {
+        var dir = Path.Combine(Path.GetTempPath(), $"marinrgb-redesign-{Guid.NewGuid():N}");
+        try
+        {
+            var store = new ProfileStore(dir);
+            var profile = new AppProfile
+            {
+                Name = "StudioQuiet",
+                CoolingPreset = CoolingPresetMode.Quiet
+            };
+            profile.Devices["asus-aura"] = new DeviceLightingConfig
+            {
+                DeviceId = "asus-aura",
+                ZoneOverrides = new(StringComparer.OrdinalIgnoreCase)
+                {
+                    ["argb1"] = new ZoneLightingConfig { ZoneId = "argb1", Alias = "CPU Cooler & Case Strip", ColorHex = "#D4A73A" }
+                }
+            };
+
+            store.SaveProfile(profile);
+            var loaded = store.LoadProfile("StudioQuiet");
+
+            Assert.Equal(CoolingPresetMode.Quiet, loaded.CoolingPreset);
+            Assert.Equal("CPU Cooler & Case Strip", loaded.Devices["asus-aura"].ZoneOverrides["argb1"].Alias);
+            Assert.Equal("CPU Cooler & Case Strip", loaded.Clone().Devices["asus-aura"].ZoneOverrides["argb1"].Alias);
+        }
+        finally
+        {
+            if (Directory.Exists(dir)) Directory.Delete(dir, true);
+        }
+    }
 }

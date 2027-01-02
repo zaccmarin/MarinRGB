@@ -57,6 +57,11 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         _comp = comp;
         _settings = comp.ProfileStore.LoadSettings();
 
+        if (Application.Current is not null)
+        {
+            Application.Current.Resources["HelpHintVisibility"] = _settings.ShowHints ? Visibility.Visible : Visibility.Collapsed;
+        }
+
         // Pause MarinRGBService (if installed & running) so the interactive GUI owns HID/SuperIO cleanly.
         comp.ServiceControl.TrySendCommand("PAUSE", out _);
 
@@ -74,7 +79,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
         Lighting = new LightingViewModel(comp, _activeProfile, _settings, ScheduleProfileSave);
         Devices = new DevicesViewModel(comp, Lighting, ScheduleProfileSave);
-        Cooling = new CoolingViewModel(comp, _activeProfile, ScheduleProfileSave);
+        Cooling = new CoolingViewModel(comp, _activeProfile, _settings, ScheduleProfileSave);
         Library = new LibraryViewModel(comp, () => _activeProfile, ApplyProfile, RefreshProfileNames, FlushProfileSaveNow);
         Diagnostics = new DiagnosticsViewModel(comp, _settings);
         FirstRun = new FirstRunViewModel(Lighting, Cooling, Diagnostics, CompleteFirstRunSetup);
@@ -87,7 +92,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         Lighting.RequestOpenLibrary = () => ActiveTabIndex = 3;
         Lighting.RequestOpenDeviceInspector = device =>
         {
-            Devices.SelectItemCommand.Execute(device);
+            Devices.OpenDeviceDetailCommand.Execute(device);
             ActiveTabIndex = 1;
         };
 
@@ -173,7 +178,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
         _subscriptions.Add(_comp.EventBus.Subscribe<DeviceFaultedEvent>(evt =>
         {
-            var line = $"[{evt.TimestampUtc.ToLocalTime():HH:mm:ss}] [FAULT] {evt.DeviceId} ({evt.FailureKind}): {evt.Reason} — retry in {evt.Cooldown.TotalSeconds:0}s";
+            var line = $"[{evt.TimestampUtc.ToLocalTime():HH:mm:ss}] [FAULT] {evt.DeviceId} ({evt.FailureKind}): {evt.Reason}, retry in {evt.Cooldown.TotalSeconds:0}s";
             Application.Current?.Dispatcher.BeginInvoke(() => Diagnostics.AppendLog(line));
         }));
 
@@ -264,27 +269,33 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         var (online, total, faults) = Lighting.RefreshHealth();
 
         FooterDevicesHasFault = faults > 0;
-        FooterDevicesText = faults > 0 ? $"{online}/{total} Online · {faults} Fault" : $"{online}/{total} Online";
+        FooterDevicesText = total == 0
+            ? "0 devices"
+            : faults > 0
+                ? $"{online}/{total} devices · {faults} fault"
+                : total == 1 ? "1 device" : $"{online} devices";
 
         var fps = _comp.LightingPipeline.CurrentFps;
         FooterPipelineActive = fps > 0.1;
-        FooterPipelineText = FooterPipelineActive ? $"Streaming · {fps:0} Hz" : "Static · 0% CPU";
+        FooterPipelineText = FooterPipelineActive ? $"Animating · {fps:0} Hz" : "Static · 0% CPU";
         FooterPipelineTooltip = FooterPipelineActive
-            ? $"Lighting pipeline is actively streaming animated frames at {fps:0} Hz."
-            : "All enabled zones are static or off. Pipeline is parked at 0% CPU until lighting changes.";
+            ? $"Lighting engine is streaming animated effects at {fps:0} frames per second."
+            : "All lights are static or off, so MarinRGB pauses rendering and uses 0% CPU.";
         Lighting.UpdatePipelineReadout(FooterPipelineText, FooterPipelineActive);
 
         FooterCoolingActive = _comp.CoolingEngine.IsFanControlAvailable;
-        FooterCoolingText = FooterCoolingActive ? "Cooling Active" : "Cooling Standby";
+        FooterCoolingText = FooterCoolingActive
+            ? $"Cooling · {Cooling.ActivePresetLabel}"
+            : "Cooling standby";
 
         var activeConflicts = Diagnostics.Conflicts.Where(c => c.IsRunning).ToList();
         FooterConflictsCount = activeConflicts.Count;
         HasRunningConflicts = activeConflicts.Count > 0;
         FooterConflictsText = activeConflicts.Count switch
         {
-            0 => "No Conflicts",
-            1 => "1 Conflict",
-            _ => $"{activeConflicts.Count} Conflicts"
+            0 => "No conflicts",
+            1 => "1 conflicting app",
+            _ => $"{activeConflicts.Count} conflicting apps"
         };
 
         if (RunningConflicts.Count != activeConflicts.Count ||

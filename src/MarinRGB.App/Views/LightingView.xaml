@@ -3,369 +3,534 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:controls="clr-namespace:MarinRGB.App.Controls"
              xmlns:vm="clr-namespace:MarinRGB.App.ViewModels">
-  <Grid>
+  <Grid Background="{StaticResource CanvasBrush}">
     <Grid.RowDefinitions>
       <RowDefinition Height="Auto" />
       <RowDefinition Height="*" />
+      <RowDefinition Height="Auto" />
     </Grid.RowDefinitions>
 
-    <!-- View Header -->
+    <!-- Compact Single-Row Toolbar Header -->
     <Border Grid.Row="0" Style="{StaticResource ViewHeaderBar}">
+      <Grid>
+        <Grid.ColumnDefinitions>
+          <ColumnDefinition Width="Auto" />
+          <ColumnDefinition Width="Auto" />
+          <ColumnDefinition Width="*" />
+          <ColumnDefinition Width="Auto" />
+          <ColumnDefinition Width="Auto" />
+        </Grid.ColumnDefinitions>
+
+        <TextBlock Grid.Column="0" Text="Lighting" Style="{StaticResource ViewTitleText}" Margin="0,0,12,0" />
+
+        <TextBlock Grid.Column="1" Text="{Binding DeviceSummaryText}" VerticalAlignment="Center" Typography.NumeralAlignment="Tabular">
+          <TextBlock.Style>
+            <Style TargetType="TextBlock" BasedOn="{StaticResource SecondaryText}">
+              <Style.Triggers>
+                <DataTrigger Binding="{Binding HasFaultedDevices}" Value="True">
+                  <Setter Property="Foreground" Value="{StaticResource StatusWarnBrush}" />
+                  <Setter Property="FontWeight" Value="SemiBold" />
+                </DataTrigger>
+              </Style.Triggers>
+            </Style>
+          </TextBlock.Style>
+        </TextBlock>
+
+        <Button Grid.Column="3" Content="Browse presets" Style="{StaticResource CompactButton}"
+                Command="{Binding OpenLibraryCommand}" VerticalAlignment="Center" Margin="0,0,8,0" />
+        <Button Grid.Column="4" Content="Rescan" Style="{StaticResource CompactButton}"
+                Command="{Binding RescanCommand}" VerticalAlignment="Center" />
+      </Grid>
+    </Border>
+
+    <!-- Main Workspace -->
+    <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto">
+      <StackPanel Margin="{StaticResource PadPage}">
+
+        <!-- Compact Target Selector: All devices dropdown + inline device pills with swatch indicators -->
+        <Border Background="{StaticResource PanelBrush}"
+                BorderBrush="{StaticResource BorderBrush}"
+                BorderThickness="1"
+                CornerRadius="{StaticResource RadiusCard}"
+                Padding="10,7"
+                Margin="0,0,0,12">
+          <Grid>
+            <Grid.ColumnDefinitions>
+              <ColumnDefinition Width="168" />
+              <ColumnDefinition Width="Auto" />
+              <ColumnDefinition Width="*" />
+              <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+
+            <ComboBox Grid.Column="0"
+                      Height="28"
+                      ItemsSource="{Binding TargetOptions}"
+                      SelectedItem="{Binding SelectedTarget, Mode=TwoWay}"
+                      AutomationProperties.Name="Lighting Control Target"
+                      VerticalAlignment="Center" />
+
+            <Border Grid.Column="1" Width="1" Height="16" Background="{StaticResource BorderStrongBrush}"
+                    VerticalAlignment="Center" Margin="10,0" />
+
+            <!-- Inline Device Pills -->
+            <Grid Grid.Column="2" VerticalAlignment="Center">
+              <TextBlock Text="No devices detected" Style="{StaticResource MutedText}"
+                         Visibility="{Binding HasAnyDevices, Converter={StaticResource BoolToVis}, ConverterParameter=invert}" />
+              <ItemsControl ItemsSource="{Binding AllDevices}"
+                            Visibility="{Binding HasAnyDevices, Converter={StaticResource BoolToVis}}">
+                <ItemsControl.ItemsPanel>
+                  <ItemsPanelTemplate>
+                    <WrapPanel Orientation="Horizontal" />
+                  </ItemsPanelTemplate>
+                </ItemsControl.ItemsPanel>
+                <ItemsControl.ItemTemplate>
+                  <DataTemplate DataType="{x:Type vm:DeviceListItemViewModel}">
+                    <Button Command="{Binding DataContext.SelectTargetDeviceCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                            CommandParameter="{Binding}"
+                            Margin="0,2,6,2"
+                            ToolTip="{Binding CompactSubtitle}"
+                            AutomationProperties.Name="{Binding DisplayName}">
+                      <Button.Style>
+                        <Style TargetType="Button" BasedOn="{StaticResource CompactButton}">
+                          <Setter Property="Background" Value="{StaticResource InsetBrush}" />
+                          <Setter Property="BorderBrush" Value="{StaticResource BorderBrush}" />
+                          <Setter Property="Padding" Value="8,3" />
+                          <Setter Property="FontSize" Value="{StaticResource FontSizeSmall}" />
+                          <Style.Triggers>
+                            <DataTrigger Binding="{Binding IsActiveLightingTarget}" Value="True">
+                              <Setter Property="Background" Value="{StaticResource AccentSubtleBrush}" />
+                              <Setter Property="BorderBrush" Value="{StaticResource AccentBrush}" />
+                              <Setter Property="Foreground" Value="{StaticResource AccentTextBrush}" />
+                              <Setter Property="FontWeight" Value="SemiBold" />
+                            </DataTrigger>
+                          </Style.Triggers>
+                        </Style>
+                      </Button.Style>
+                      <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                        <Border Width="9" Height="9" CornerRadius="2"
+                                Background="{Binding PreviewHex, Converter={StaticResource HexToBrush}}"
+                                BorderBrush="{StaticResource BorderStrongBrush}" BorderThickness="1"
+                                Margin="0,0,6,0" VerticalAlignment="Center" />
+                        <TextBlock Text="{Binding DisplayName}" MaxWidth="148" TextTrimming="CharacterEllipsis" />
+                      </StackPanel>
+                    </Button>
+                  </DataTemplate>
+                </ItemsControl.ItemTemplate>
+              </ItemsControl>
+            </Grid>
+
+            <!-- Per-target quick actions when a single device is selected -->
+            <StackPanel Grid.Column="3" Orientation="Horizontal" VerticalAlignment="Center" Margin="8,0,0,0"
+                        Visibility="{Binding IsTargetingGlobal, Converter={StaticResource BoolToVis}, ConverterParameter=invert}">
+              <Button Content="Sync all" Style="{StaticResource CompactButton}"
+                      Command="{Binding SyncCurrentDeviceBackToGlobalCommand}"
+                      Visibility="{Binding IsSelectedDeviceFollowingGlobal, Converter={StaticResource BoolToVis}, ConverterParameter=invert}"
+                      Margin="0,0,6,0" />
+              <Button Content="Zones" Style="{StaticResource CompactButton}"
+                      Command="{Binding ConfigureCurrentTargetZonesCommand}" />
+            </StackPanel>
+          </Grid>
+        </Border>
+
+        <!-- Clean 2-Column Split: 3x2 Effect Grid (Left) + Colour & Brightness (Right) -->
+        <Grid>
+          <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="1.05*" />
+            <ColumnDefinition Width="14" />
+            <ColumnDefinition Width="1*" MinWidth="360" />
+          </Grid.ColumnDefinitions>
+
+          <!-- LEFT: Compact 3x2 Effect Grid (Label Only) + Collapsible Engine Settings -->
+          <StackPanel Grid.Column="0">
+            <TextBlock Text="Effect" Style="{StaticResource SectionLabelText}" Margin="0,0,0,8" />
+
+            <UniformGrid Rows="3" Columns="2" Margin="-4,0,-4,10">
+              <!-- Static -->
+              <RadioButton Style="{StaticResource SelectableCardRadio}" GroupName="LightingEffect" Margin="4"
+                           IsChecked="{Binding GlobalMode, Converter={StaticResource EnumEquals}, ConverterParameter=Static}">
+                <StackPanel>
+                  <controls:EffectPreviewVisual Height="54" Mode="Static"
+                                                PrimaryHex="{Binding GlobalPrimaryHex}"
+                                                SecondaryHex="{Binding GlobalSecondaryHex}"
+                                                Margin="0,0,0,6" />
+                  <TextBlock Text="Static" FontSize="13" FontWeight="SemiBold" />
+                </StackPanel>
+              </RadioButton>
+
+              <!-- Breathing -->
+              <RadioButton Style="{StaticResource SelectableCardRadio}" GroupName="LightingEffect" Margin="4"
+                           IsChecked="{Binding GlobalMode, Converter={StaticResource EnumEquals}, ConverterParameter=Breathing}">
+                <StackPanel>
+                  <controls:EffectPreviewVisual Height="54" Mode="Breathing"
+                                                PrimaryHex="{Binding GlobalPrimaryHex}"
+                                                SecondaryHex="{Binding GlobalSecondaryHex}"
+                                                Margin="0,0,0,6" />
+                  <TextBlock Text="Breathing" FontSize="13" FontWeight="SemiBold" />
+                </StackPanel>
+              </RadioButton>
+
+              <!-- Rainbow -->
+              <RadioButton Style="{StaticResource SelectableCardRadio}" GroupName="LightingEffect" Margin="4"
+                           IsChecked="{Binding GlobalMode, Converter={StaticResource EnumEquals}, ConverterParameter=Rainbow}">
+                <StackPanel>
+                  <controls:EffectPreviewVisual Height="54" Mode="Rainbow"
+                                                PrimaryHex="{Binding GlobalPrimaryHex}"
+                                                SecondaryHex="{Binding GlobalSecondaryHex}"
+                                                Margin="0,0,0,6" />
+                  <TextBlock Text="Rainbow" FontSize="13" FontWeight="SemiBold" />
+                </StackPanel>
+              </RadioButton>
+
+              <!-- Gradient -->
+              <RadioButton Style="{StaticResource SelectableCardRadio}" GroupName="LightingEffect" Margin="4"
+                           IsChecked="{Binding GlobalMode, Converter={StaticResource EnumEquals}, ConverterParameter=SmoothGradient}">
+                <StackPanel>
+                  <controls:EffectPreviewVisual Height="54" Mode="SmoothGradient"
+                                                PrimaryHex="{Binding GlobalPrimaryHex}"
+                                                SecondaryHex="{Binding GlobalSecondaryHex}"
+                                                Margin="0,0,0,6" />
+                  <TextBlock Text="Gradient" FontSize="13" FontWeight="SemiBold" />
+                </StackPanel>
+              </RadioButton>
+
+              <!-- Temperature -->
+              <RadioButton Style="{StaticResource SelectableCardRadio}" GroupName="LightingEffect" Margin="4"
+                           IsChecked="{Binding GlobalMode, Converter={StaticResource EnumEquals}, ConverterParameter=TempReactive}">
+                <StackPanel>
+                  <controls:EffectPreviewVisual Height="54" Mode="TempReactive"
+                                                PrimaryHex="{Binding GlobalPrimaryHex}"
+                                                SecondaryHex="{Binding GlobalSecondaryHex}"
+                                                Margin="0,0,0,6" />
+                  <TextBlock Text="Temperature" FontSize="13" FontWeight="SemiBold" />
+                </StackPanel>
+              </RadioButton>
+
+              <!-- Off -->
+              <RadioButton Style="{StaticResource SelectableCardRadio}" GroupName="LightingEffect" Margin="4"
+                           IsChecked="{Binding GlobalMode, Converter={StaticResource EnumEquals}, ConverterParameter=Off}">
+                <StackPanel>
+                  <controls:EffectPreviewVisual Height="54" Mode="Off"
+                                                PrimaryHex="{Binding GlobalPrimaryHex}"
+                                                SecondaryHex="{Binding GlobalSecondaryHex}"
+                                                Margin="0,0,0,6" />
+                  <TextBlock Text="Off" FontSize="13" FontWeight="SemiBold" />
+                </StackPanel>
+              </RadioButton>
+            </UniformGrid>
+
+            <!-- Collapsible Engine Settings -->
+            <Expander Style="{StaticResource FlatExpander}" IsExpanded="False">
+              <Expander.Header>
+                <Grid>
+                  <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                  </Grid.ColumnDefinitions>
+                  <TextBlock Grid.Column="0" Text="Engine" FontWeight="SemiBold" FontSize="13" />
+                  <TextBlock Grid.Column="1" Text="{Binding PipelineStateText}" Style="{StaticResource MonoSmallText}" Margin="12,0,0,0" />
+                </Grid>
+              </Expander.Header>
+              <Grid Margin="12,10">
+                <Grid.ColumnDefinitions>
+                  <ColumnDefinition Width="*" />
+                  <ColumnDefinition Width="96" />
+                </Grid.ColumnDefinitions>
+                <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
+                  <TextBlock Text="Frame rate" Style="{StaticResource SecondaryText}" Margin="0,0,6,0" />
+                  <controls:HelpHint Title="Target frame rate"
+                                     Summary="Frames per second sent during animated effects like Breathing or Rainbow."
+                                     WhyItMatters="25 to 30 FPS keeps USB and CPU overhead low while remaining smooth." />
+                </StackPanel>
+                <ComboBox Grid.Column="1" ItemsSource="{Binding FpsOptions}" SelectedItem="{Binding TargetFps, Mode=TwoWay}"
+                          AutomationProperties.Name="Animation Frame Rate" />
+              </Grid>
+            </Expander>
+          </StackPanel>
+
+          <!-- RIGHT: Colour & Brightness Panel -->
+          <StackPanel Grid.Column="2">
+            <TextBlock Text="Colour &amp; brightness" Style="{StaticResource SectionLabelText}" Margin="0,0,0,8" />
+
+            <Border Style="{StaticResource SurfaceCard}">
+              <StackPanel>
+
+                <!-- Gradient 2-stop switcher -->
+                <UniformGrid Rows="1" Columns="2"
+                             Visibility="{Binding GlobalShowSecondary, Converter={StaticResource BoolToVis}}"
+                             Margin="0,0,0,10">
+                  <Button Command="{Binding SelectColorSlotCommand}" CommandParameter="Primary" Margin="0,0,4,0">
+                    <Button.Style>
+                      <Style TargetType="Button" BasedOn="{StaticResource CompactButton}">
+                        <Style.Triggers>
+                          <DataTrigger Binding="{Binding IsEditingPrimarySlot}" Value="True">
+                            <Setter Property="BorderBrush" Value="{StaticResource AccentBrush}" />
+                            <Setter Property="Background" Value="{StaticResource AccentSubtleBrush}" />
+                          </DataTrigger>
+                        </Style.Triggers>
+                      </Style>
+                    </Button.Style>
+                    <StackPanel Orientation="Horizontal">
+                      <Border Width="12" Height="12" CornerRadius="3" Margin="0,0,6,0"
+                              Background="{Binding GlobalPrimaryHex, Converter={StaticResource HexToBrush}}"
+                              BorderBrush="{StaticResource BorderStrongBrush}" BorderThickness="1" />
+                      <TextBlock Text="Start" FontSize="12.5" FontWeight="SemiBold" />
+                    </StackPanel>
+                  </Button>
+
+                  <Button Command="{Binding SelectColorSlotCommand}" CommandParameter="Secondary" Margin="4,0,0,0">
+                    <Button.Style>
+                      <Style TargetType="Button" BasedOn="{StaticResource CompactButton}">
+                        <Style.Triggers>
+                          <DataTrigger Binding="{Binding IsEditingSecondarySlot}" Value="True">
+                            <Setter Property="BorderBrush" Value="{StaticResource AccentBrush}" />
+                            <Setter Property="Background" Value="{StaticResource AccentSubtleBrush}" />
+                          </DataTrigger>
+                        </Style.Triggers>
+                      </Style>
+                    </Button.Style>
+                    <StackPanel Orientation="Horizontal">
+                      <Border Width="12" Height="12" CornerRadius="3" Margin="0,0,6,0"
+                              Background="{Binding GlobalSecondaryHex, Converter={StaticResource HexToBrush}}"
+                              BorderBrush="{StaticResource BorderStrongBrush}" BorderThickness="1" />
+                      <TextBlock Text="End" FontSize="12.5" FontWeight="SemiBold" />
+                    </StackPanel>
+                  </Button>
+                </UniformGrid>
+
+                <!-- Temperature 3-stop switcher -->
+                <UniformGrid Rows="1" Columns="3"
+                             Visibility="{Binding GlobalShowTempNote, Converter={StaticResource BoolToVis}}"
+                             Margin="0,0,0,10">
+                  <Button Command="{Binding SelectColorSlotCommand}" CommandParameter="Cool" Margin="0,0,3,0">
+                    <Button.Style>
+                      <Style TargetType="Button" BasedOn="{StaticResource CompactButton}">
+                        <Style.Triggers>
+                          <DataTrigger Binding="{Binding IsEditingCoolSlot}" Value="True">
+                            <Setter Property="BorderBrush" Value="{StaticResource AccentBrush}" />
+                            <Setter Property="Background" Value="{StaticResource AccentSubtleBrush}" />
+                          </DataTrigger>
+                        </Style.Triggers>
+                      </Style>
+                    </Button.Style>
+                    <StackPanel Orientation="Horizontal">
+                      <Border Width="11" Height="11" CornerRadius="2" Margin="0,0,5,0"
+                              Background="{Binding GlobalCoolHex, Converter={StaticResource HexToBrush}}" />
+                      <TextBlock Text="35°C" FontSize="12" FontWeight="SemiBold" Typography.NumeralAlignment="Tabular" />
+                    </StackPanel>
+                  </Button>
+                  <Button Command="{Binding SelectColorSlotCommand}" CommandParameter="Warm" Margin="2,0">
+                    <Button.Style>
+                      <Style TargetType="Button" BasedOn="{StaticResource CompactButton}">
+                        <Style.Triggers>
+                          <DataTrigger Binding="{Binding IsEditingWarmSlot}" Value="True">
+                            <Setter Property="BorderBrush" Value="{StaticResource AccentBrush}" />
+                            <Setter Property="Background" Value="{StaticResource AccentSubtleBrush}" />
+                          </DataTrigger>
+                        </Style.Triggers>
+                      </Style>
+                    </Button.Style>
+                    <StackPanel Orientation="Horizontal">
+                      <Border Width="11" Height="11" CornerRadius="2" Margin="0,0,5,0"
+                              Background="{Binding GlobalWarmHex, Converter={StaticResource HexToBrush}}" />
+                      <TextBlock Text="60°C" FontSize="12" FontWeight="SemiBold" Typography.NumeralAlignment="Tabular" />
+                    </StackPanel>
+                  </Button>
+                  <Button Command="{Binding SelectColorSlotCommand}" CommandParameter="Hot" Margin="3,0,0,0">
+                    <Button.Style>
+                      <Style TargetType="Button" BasedOn="{StaticResource CompactButton}">
+                        <Style.Triggers>
+                          <DataTrigger Binding="{Binding IsEditingHotSlot}" Value="True">
+                            <Setter Property="BorderBrush" Value="{StaticResource AccentBrush}" />
+                            <Setter Property="Background" Value="{StaticResource AccentSubtleBrush}" />
+                          </DataTrigger>
+                        </Style.Triggers>
+                      </Style>
+                    </Button.Style>
+                    <StackPanel Orientation="Horizontal">
+                      <Border Width="11" Height="11" CornerRadius="2" Margin="0,0,5,0"
+                              Background="{Binding GlobalHotHex, Converter={StaticResource HexToBrush}}" />
+                      <TextBlock Text="85°C" FontSize="12" FontWeight="SemiBold" Typography.NumeralAlignment="Tabular" />
+                    </StackPanel>
+                  </Button>
+                </UniformGrid>
+
+                <!-- Rainbow note -->
+                <Border Background="{StaticResource InsetBrush}" BorderBrush="{StaticResource BorderBrush}" BorderThickness="1"
+                        CornerRadius="{StaticResource RadiusTight}" Padding="10,8" Margin="0,0,0,12"
+                        Visibility="{Binding GlobalIsRainbow, Converter={StaticResource BoolToVis}}">
+                  <TextBlock Text="Full-spectrum cycle. Adjust brightness and speed below."
+                             Style="{StaticResource SecondaryText}" TextWrapping="Wrap" />
+                </Border>
+
+                <!-- Off note -->
+                <Border Background="{StaticResource InsetBrush}" BorderBrush="{StaticResource BorderBrush}" BorderThickness="1"
+                        CornerRadius="{StaticResource RadiusTight}" Padding="10,12"
+                        Visibility="{Binding GlobalIsOff, Converter={StaticResource BoolToVis}}">
+                  <TextBlock Text="Lighting output disabled for this target."
+                             Style="{StaticResource SecondaryText}" TextWrapping="Wrap" />
+                </Border>
+
+                <!-- SV Square + Hue Bar + Compact RGB/HEX Inputs + Single-Row Swatch Presets -->
+                <StackPanel Visibility="{Binding GlobalShowColorPicker, Converter={StaticResource BoolToVis}}">
+                  <controls:FlatColorPicker Height="162"
+                                            ColorHex="{Binding ActivePickerHex, Mode=TwoWay}"
+                                            AutomationProperties.Name="Colour Picker"
+                                            ToolTip="Click or drag to pick a colour (Arrow keys adjust shade, Shift+Up/Down shifts hue)"
+                                            Margin="0,0,0,10" />
+
+                  <!-- Compact HEX + R/G/B Inputs -->
+                  <Grid Margin="0,0,0,10">
+                    <Grid.ColumnDefinitions>
+                      <ColumnDefinition Width="Auto" />
+                      <ColumnDefinition Width="Auto" />
+                      <ColumnDefinition Width="78" />
+                      <ColumnDefinition Width="*" />
+                      <ColumnDefinition Width="Auto" />
+                      <ColumnDefinition Width="38" />
+                      <ColumnDefinition Width="Auto" />
+                      <ColumnDefinition Width="38" />
+                      <ColumnDefinition Width="Auto" />
+                      <ColumnDefinition Width="38" />
+                    </Grid.ColumnDefinitions>
+
+                    <Border Grid.Column="0" Width="24" Height="24" Margin="0,0,6,0"
+                            CornerRadius="{StaticResource RadiusTight}"
+                            BorderBrush="{StaticResource BorderStrongBrush}" BorderThickness="1"
+                            Background="{Binding ActivePickerHex, Converter={StaticResource HexToBrush}}" />
+
+                    <TextBlock Grid.Column="1" Text="HEX" Style="{StaticResource MutedText}" FontWeight="SemiBold" Margin="0,0,4,0" />
+                    <TextBox Grid.Column="2"
+                             Text="{Binding ActivePickerHex, UpdateSourceTrigger=PropertyChanged}"
+                             Style="{StaticResource MonoTextBox}"
+                             Padding="5,4"
+                             AutomationProperties.Name="Hex Colour Code" />
+
+                    <TextBlock Grid.Column="4" Text="R" Style="{StaticResource MutedText}" FontWeight="SemiBold" Margin="6,0,3,0" />
+                    <TextBox Grid.Column="5"
+                             Text="{Binding ActiveColorR, UpdateSourceTrigger=PropertyChanged}"
+                             Style="{StaticResource MonoTextBox}"
+                             HorizontalContentAlignment="Center"
+                             Padding="3,4"
+                             MaxLength="3"
+                             AutomationProperties.Name="Red Channel" />
+
+                    <TextBlock Grid.Column="6" Text="G" Style="{StaticResource MutedText}" FontWeight="SemiBold" Margin="5,0,3,0" />
+                    <TextBox Grid.Column="7"
+                             Text="{Binding ActiveColorG, UpdateSourceTrigger=PropertyChanged}"
+                             Style="{StaticResource MonoTextBox}"
+                             HorizontalContentAlignment="Center"
+                             Padding="3,4"
+                             MaxLength="3"
+                             AutomationProperties.Name="Green Channel" />
+
+                    <TextBlock Grid.Column="8" Text="B" Style="{StaticResource MutedText}" FontWeight="SemiBold" Margin="5,0,3,0" />
+                    <TextBox Grid.Column="9"
+                             Text="{Binding ActiveColorB, UpdateSourceTrigger=PropertyChanged}"
+                             Style="{StaticResource MonoTextBox}"
+                             HorizontalContentAlignment="Center"
+                             Padding="3,4"
+                             MaxLength="3"
+                             AutomationProperties.Name="Blue Channel" />
+                  </Grid>
+
+                  <!-- Single-Row Swatch Presets -->
+                  <ItemsControl ItemsSource="{Binding NamedSwatches}" Margin="-2,0,-2,12">
+                    <ItemsControl.ItemsPanel>
+                      <ItemsPanelTemplate>
+                        <UniformGrid Rows="1" Columns="8" />
+                      </ItemsPanelTemplate>
+                    </ItemsControl.ItemsPanel>
+                    <ItemsControl.ItemTemplate>
+                      <DataTemplate DataType="{x:Type vm:NamedColorSwatch}">
+                        <Button Height="22" Margin="2,0"
+                                Style="{StaticResource SwatchButton}"
+                                Background="{Binding Hex, Converter={StaticResource HexToBrush}}"
+                                ToolTip="{Binding Name}"
+                                AutomationProperties.Name="{Binding Name}"
+                                Command="{Binding DataContext.ApplyGlobalSwatchCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                CommandParameter="{Binding Hex}" />
+                      </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                  </ItemsControl>
+                </StackPanel>
+
+                <!-- Brightness Slider -->
+                <Grid Visibility="{Binding GlobalShowBrightness, Converter={StaticResource BoolToVis}}">
+                  <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="78" />
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="42" />
+                  </Grid.ColumnDefinitions>
+                  <TextBlock Grid.Column="0" Text="Brightness" Style="{StaticResource SecondaryText}" FontWeight="SemiBold" />
+                  <Slider Grid.Column="1" Minimum="0" Maximum="100" TickFrequency="1" IsSnapToTickEnabled="True"
+                          AutomationProperties.Name="Brightness"
+                          Value="{Binding GlobalBrightness, Mode=TwoWay}" />
+                  <TextBlock Grid.Column="2" Text="{Binding GlobalBrightness, StringFormat={}{0:0}%}"
+                             Style="{StaticResource MonoValueText}" Foreground="{StaticResource AccentTextBrush}"
+                             HorizontalAlignment="Right" />
+                </Grid>
+
+                <!-- Animation Speed Slider (shown only for animated effects) -->
+                <Grid Visibility="{Binding GlobalShowSpeed, Converter={StaticResource BoolToVis}}" Margin="0,8,0,0">
+                  <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="78" />
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="92" />
+                  </Grid.ColumnDefinitions>
+                  <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
+                    <TextBlock Text="Speed" Style="{StaticResource SecondaryText}" FontWeight="SemiBold" Margin="0,0,4,0" />
+                    <controls:HelpHint Title="Animation speed"
+                                       Summary="Cycle rate for animated effects like Breathing, Rainbow, or Gradient."
+                                       Tip="0.25 to 0.50 Hz is a calm pace." />
+                  </StackPanel>
+                  <Slider Grid.Column="1" Minimum="0.1" Maximum="2.0" SmallChange="0.05"
+                          AutomationProperties.Name="Animation Speed"
+                          Value="{Binding GlobalSpeedHz, Mode=TwoWay}" />
+                  <TextBlock Grid.Column="2" Text="{Binding SpeedDescriptionText}" Style="{StaticResource MonoSmallText}"
+                             HorizontalAlignment="Right" />
+                </Grid>
+
+              </StackPanel>
+            </Border>
+          </StackPanel>
+        </Grid>
+
+      </StackPanel>
+    </ScrollViewer>
+
+    <!-- Slim Bottom Action Bar -->
+    <Border Grid.Row="2"
+            Background="{StaticResource PanelBrush}"
+            BorderBrush="{StaticResource BorderStrongBrush}"
+            BorderThickness="{StaticResource HairlineTop}"
+            Padding="18,9">
       <Grid>
         <Grid.ColumnDefinitions>
           <ColumnDefinition Width="*" />
           <ColumnDefinition Width="Auto" />
           <ColumnDefinition Width="Auto" />
-          <ColumnDefinition Width="Auto" />
         </Grid.ColumnDefinitions>
 
-        <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
-          <TextBlock Text="LIGHTING" Style="{StaticResource ViewTitleText}" Margin="{StaticResource GapRightMd}" />
-          <TextBlock Text="{Binding DeviceSummaryText}" Style="{StaticResource MonoSmallText}" />
-        </StackPanel>
+        <TextBlock Grid.Column="0"
+                   Text="{Binding GlobalStatusNotice}"
+                   Style="{StaticResource SecondaryText}"
+                   VerticalAlignment="Center"
+                   TextTrimming="CharacterEllipsis"
+                   Margin="0,0,16,0" />
 
-        <Button Grid.Column="1" Content="Presets Library →" Style="{StaticResource CompactButton}"
-                Command="{Binding OpenLibraryCommand}" Margin="{StaticResource GapRightSm}" />
-        <Button Grid.Column="2" Content="Rescan" Style="{StaticResource CompactButton}"
-                Command="{Binding RescanCommand}" Margin="{StaticResource GapRightSm}" />
-        <Button Grid.Column="3" Content="Inspector" Style="{StaticResource CompactButton}"
-                Command="{Binding ToggleInspectorCommand}"
-                ToolTip="Show or hide the output &amp; pipeline inspector" />
+        <Button Grid.Column="1"
+                Content="Apply to PC"
+                Style="{StaticResource AccentButton}"
+                Command="{Binding ApplyGlobalCommand}"
+                Margin="0,0,8,0" />
+
+        <Button Grid.Column="2"
+                Content="Save to Device"
+                Style="{StaticResource RomWriteButton}"
+                IsEnabled="{Binding CanSaveTargetToHardware}"
+                Command="{Binding SaveTargetToHardwareCommand}"
+                ToolTip="{Binding SaveTargetHint}" />
       </Grid>
     </Border>
-
-    <!-- Workspace: Center Studio Canvas + Collapsible Right Inspector -->
-    <Grid Grid.Row="1" Background="{StaticResource CanvasBrush}">
-      <Grid.ColumnDefinitions>
-        <ColumnDefinition Width="*" />
-        <ColumnDefinition Width="Auto" />
-      </Grid.ColumnDefinitions>
-
-      <!-- CENTER CANVAS -->
-      <ScrollViewer Grid.Column="0" VerticalScrollBarVisibility="Auto">
-        <StackPanel Margin="{StaticResource PadLg}">
-
-          <!-- Compact Sync Target Bar + Live LED Strip Preview -->
-          <Border Background="{StaticResource PanelBrush}"
-                  BorderBrush="{StaticResource BorderBrush}"
-                  BorderThickness="{StaticResource Hairline}"
-                  CornerRadius="{StaticResource RadiusCard}"
-                  Padding="{StaticResource PadCard}"
-                  Margin="{StaticResource GapBottomMd}">
-            <StackPanel>
-              <Grid Margin="{StaticResource GapBottomSm}">
-                <Grid.ColumnDefinitions>
-                  <ColumnDefinition Width="*" />
-                  <ColumnDefinition Width="Auto" />
-                </Grid.ColumnDefinitions>
-                <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
-                  <TextBlock Text="All Devices (Global Sync)" FontWeight="SemiBold" FontSize="{StaticResource FontSizeSubheading}" Margin="{StaticResource GapRightSm}" />
-                  <TextBlock Text="{Binding GlobalMode, Converter={StaticResource FriendlyName}}" Style="{StaticResource SecondaryText}" />
-                </StackPanel>
-                <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
-                  <TextBlock Text="{Binding GlobalPrimaryHex}" Style="{StaticResource MonoSmallText}" Margin="{StaticResource GapRightSm}" />
-                  <TextBlock Text="{Binding GlobalBrightness, StringFormat={}{0:0}%}" Style="{StaticResource MonoSmallText}" />
-                </StackPanel>
-              </Grid>
-
-              <!-- Live LED Strip Preview -->
-              <Border Height="14"
-                      CornerRadius="{StaticResource RadiusSmall}"
-                      BorderBrush="{StaticResource BorderStrongBrush}"
-                      BorderThickness="{StaticResource Hairline}">
-                <Border.Style>
-                  <Style TargetType="Border">
-                    <Setter Property="Background" Value="{Binding GlobalPreviewHex, Converter={StaticResource HexToBrush}}" />
-                    <Style.Triggers>
-                      <DataTrigger Binding="{Binding GlobalIsRainbow}" Value="True">
-                        <Setter Property="Background" Value="{StaticResource RainbowPreviewBrush}" />
-                      </DataTrigger>
-                    </Style.Triggers>
-                  </Style>
-                </Border.Style>
-              </Border>
-            </StackPanel>
-          </Border>
-
-          <!-- Mode Selector Bar -->
-          <TextBlock Text="EFFECT MODE" Style="{StaticResource SectionLabelText}" Margin="{StaticResource GapBottomXs}" />
-          <UniformGrid Rows="1" Columns="6" Margin="{StaticResource GapBottomMd}">
-            <RadioButton Content="Static" Style="{StaticResource SegmentRadio}" GroupName="GlobalMode"
-                         IsChecked="{Binding GlobalMode, Converter={StaticResource EnumEquals}, ConverterParameter=Static}" />
-            <RadioButton Content="Breathing" Style="{StaticResource SegmentRadio}" GroupName="GlobalMode"
-                         IsChecked="{Binding GlobalMode, Converter={StaticResource EnumEquals}, ConverterParameter=Breathing}" />
-            <RadioButton Content="Temp Reactive" Style="{StaticResource SegmentRadio}" GroupName="GlobalMode"
-                         IsChecked="{Binding GlobalMode, Converter={StaticResource EnumEquals}, ConverterParameter=TempReactive}" />
-            <RadioButton Content="Gradient" Style="{StaticResource SegmentRadio}" GroupName="GlobalMode"
-                         IsChecked="{Binding GlobalMode, Converter={StaticResource EnumEquals}, ConverterParameter=SmoothGradient}" />
-            <RadioButton Content="Rainbow" Style="{StaticResource SegmentRadio}" GroupName="GlobalMode"
-                         IsChecked="{Binding GlobalMode, Converter={StaticResource EnumEquals}, ConverterParameter=Rainbow}" />
-            <RadioButton Content="Off" Style="{StaticResource SegmentRadio}" GroupName="GlobalMode"
-                         IsChecked="{Binding GlobalMode, Converter={StaticResource EnumEquals}, ConverterParameter=Off}" />
-          </UniformGrid>
-
-          <!-- Unified Color Studio Card -->
-          <Border Background="{StaticResource PanelBrush}"
-                  BorderBrush="{StaticResource BorderBrush}"
-                  BorderThickness="{StaticResource Hairline}"
-                  CornerRadius="{StaticResource RadiusCard}"
-                  Padding="{StaticResource PadCard}"
-                  Margin="{StaticResource GapBottomMd}">
-            <StackPanel>
-              <Grid Margin="{StaticResource GapBottomSm}">
-                <Grid.ColumnDefinitions>
-                  <ColumnDefinition Width="*" />
-                  <ColumnDefinition Width="Auto" />
-                </Grid.ColumnDefinitions>
-                <TextBlock Grid.Column="0" Text="COLOR &amp; SPECTRUM" Style="{StaticResource SectionLabelText}" />
-                <TextBlock Grid.Column="1" Text="{Binding GlobalRgbReadout}" Style="{StaticResource MonoSmallText}" />
-              </Grid>
-
-              <controls:FlatColorPicker Height="210"
-                                        ColorHex="{Binding GlobalPrimaryHex, Mode=TwoWay}"
-                                        AutomationProperties.Name="Global Color Picker"
-                                        ToolTip="Drag or use arrow keys (Shift+Up/Down for hue)"
-                                        Margin="{StaticResource GapBottomMd}" />
-
-              <!-- Integrated Color Readout + Swatch Strip -->
-              <Grid>
-                <Grid.ColumnDefinitions>
-                  <ColumnDefinition Width="Auto" />
-                  <ColumnDefinition Width="116" />
-                  <ColumnDefinition Width="*" />
-                </Grid.ColumnDefinitions>
-
-                <Border Grid.Column="0" Width="28" Height="28" Margin="{StaticResource GapRightSm}"
-                        CornerRadius="{StaticResource RadiusTight}"
-                        BorderBrush="{StaticResource BorderStrongBrush}"
-                        BorderThickness="{StaticResource Hairline}"
-                        Background="{Binding GlobalPrimaryHex, Converter={StaticResource HexToBrush}}" />
-
-                <TextBox Grid.Column="1"
-                         Text="{Binding GlobalPrimaryHex, UpdateSourceTrigger=PropertyChanged}"
-                         Style="{StaticResource MonoTextBox}"
-                         AutomationProperties.Name="Global Primary Hex Color"
-                         Margin="{StaticResource GapRightMd}" />
-
-                <ItemsControl Grid.Column="2" ItemsSource="{Binding QuickSwatches}" HorizontalAlignment="Right">
-                  <ItemsControl.ItemsPanel>
-                    <ItemsPanelTemplate>
-                      <StackPanel Orientation="Horizontal" VerticalAlignment="Center" />
-                    </ItemsPanelTemplate>
-                  </ItemsControl.ItemsPanel>
-                  <ItemsControl.ItemTemplate>
-                    <DataTemplate>
-                      <Button Width="24" Height="24" Margin="{StaticResource GapRightXs}"
-                              Style="{StaticResource SwatchButton}"
-                              Background="{Binding Converter={StaticResource HexToBrush}}"
-                              ToolTip="{Binding}"
-                              AutomationProperties.Name="{Binding}"
-                              Command="{Binding DataContext.ApplyGlobalSwatchCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
-                              CommandParameter="{Binding}" />
-                    </DataTemplate>
-                  </ItemsControl.ItemTemplate>
-                </ItemsControl>
-              </Grid>
-
-              <!-- Secondary Color (Gradient mode only) -->
-              <Grid Visibility="{Binding GlobalShowSecondary, Converter={StaticResource BoolToVis}}"
-                    Margin="{StaticResource GapTopMd}">
-                <Grid.ColumnDefinitions>
-                  <ColumnDefinition Width="Auto" />
-                  <ColumnDefinition Width="Auto" />
-                  <ColumnDefinition Width="130" />
-                  <ColumnDefinition Width="*" />
-                </Grid.ColumnDefinitions>
-                <TextBlock Grid.Column="0" Text="Secondary Stop" Style="{StaticResource SecondaryText}" Margin="{StaticResource GapRightSm}" />
-                <Border Grid.Column="1" Width="24" Height="24" Margin="{StaticResource GapRightSm}"
-                        CornerRadius="{StaticResource RadiusSmall}"
-                        BorderBrush="{StaticResource BorderStrongBrush}"
-                        BorderThickness="{StaticResource Hairline}"
-                        Background="{Binding GlobalSecondaryHex, Converter={StaticResource HexToBrush}}" />
-                <TextBox Grid.Column="2" Text="{Binding GlobalSecondaryHex, UpdateSourceTrigger=PropertyChanged}"
-                         Style="{StaticResource MonoTextBox}"
-                         AutomationProperties.Name="Global Secondary Hex Color" />
-              </Grid>
-
-              <TextBlock Text="Temp Reactive blends Cool (35°C) → Warm (60°C) → Hot (85°C) using live CPU/GPU telemetry."
-                         Style="{StaticResource MutedText}" TextWrapping="Wrap"
-                         Visibility="{Binding GlobalShowTempNote, Converter={StaticResource BoolToVis}}"
-                         Margin="{StaticResource GapTopSm}" />
-            </StackPanel>
-          </Border>
-
-          <!-- Live Connected Devices Sync Matrix -->
-          <Grid Margin="{StaticResource GapBottomXs}">
-            <Grid.ColumnDefinitions>
-              <ColumnDefinition Width="*" />
-              <ColumnDefinition Width="Auto" />
-            </Grid.ColumnDefinitions>
-            <TextBlock Grid.Column="0" Text="CONNECTED TARGETS (CLICK TO MAP ZONES)" Style="{StaticResource SectionLabelText}" />
-            <TextBlock Grid.Column="1" Text="Live output state" Style="{StaticResource MutedText}" />
-          </Grid>
-
-          <Border Background="{StaticResource PanelBrush}"
-                  BorderBrush="{StaticResource BorderBrush}"
-                  BorderThickness="{StaticResource Hairline}"
-                  CornerRadius="{StaticResource RadiusCard}"
-                  Padding="{StaticResource PadCard}"
-                  Visibility="{Binding HasAnyDevices, Converter={StaticResource BoolToVis}, ConverterParameter=invert}">
-            <TextBlock Text="No supported RGB hardware detected yet. Connect a supported device or click Rescan."
-                       Style="{StaticResource MutedText}" TextWrapping="Wrap" />
-          </Border>
-
-          <ItemsControl ItemsSource="{Binding AllDevices}"
-                        Visibility="{Binding HasAnyDevices, Converter={StaticResource BoolToVis}}">
-            <ItemsControl.ItemsPanel>
-              <ItemsPanelTemplate>
-                <UniformGrid Columns="3" />
-              </ItemsPanelTemplate>
-            </ItemsControl.ItemsPanel>
-            <ItemsControl.ItemTemplate>
-              <DataTemplate DataType="{x:Type vm:DeviceListItemViewModel}">
-                <Button Style="{StaticResource CardSelectButton}"
-                        Command="{Binding DataContext.InspectDeviceCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
-                        CommandParameter="{Binding}"
-                        Margin="{StaticResource GridCellMargin}">
-                  <Border Background="{StaticResource PanelBrush}"
-                          BorderBrush="{StaticResource BorderBrush}"
-                          BorderThickness="{StaticResource Hairline}"
-                          CornerRadius="{StaticResource RadiusCard}"
-                          Padding="{StaticResource PadMd}">
-                    <Grid>
-                      <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="Auto" />
-                        <ColumnDefinition Width="*" />
-                        <ColumnDefinition Width="Auto" />
-                      </Grid.ColumnDefinitions>
-                      <Border Grid.Column="0" Width="10" Height="28" CornerRadius="{StaticResource RadiusSmall}"
-                              Background="{Binding PreviewHex, Converter={StaticResource HexToBrush}}"
-                              Margin="{StaticResource GapRightSm}" />
-                      <StackPanel Grid.Column="1" VerticalAlignment="Center">
-                        <TextBlock Text="{Binding DisplayName}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
-                        <TextBlock Text="{Binding MetaLine}" Style="{StaticResource MutedText}" TextTrimming="CharacterEllipsis" />
-                      </StackPanel>
-                      <Ellipse Grid.Column="2" Width="7" Height="7" VerticalAlignment="Center">
-                        <Ellipse.Style>
-                          <Style TargetType="Ellipse">
-                            <Setter Property="Fill" Value="{StaticResource StatusOkBrush}" />
-                            <Style.Triggers>
-                              <DataTrigger Binding="{Binding IsFaulted}" Value="True">
-                                <Setter Property="Fill" Value="{StaticResource StatusWarnBrush}" />
-                              </DataTrigger>
-                            </Style.Triggers>
-                          </Style>
-                        </Ellipse.Style>
-                      </Ellipse>
-                    </Grid>
-                  </Border>
-                </Button>
-              </DataTemplate>
-            </ItemsControl.ItemTemplate>
-          </ItemsControl>
-
-        </StackPanel>
-      </ScrollViewer>
-
-      <!-- COLLAPSIBLE RIGHT INSPECTOR -->
-      <Border Grid.Column="1"
-              Width="300"
-              Background="{StaticResource PanelBrush}"
-              BorderBrush="{StaticResource BorderBrush}"
-              BorderThickness="{StaticResource HairlineLeft}"
-              Visibility="{Binding IsInspectorOpen, Converter={StaticResource BoolToVis}}">
-        <ScrollViewer VerticalScrollBarVisibility="Auto">
-          <StackPanel Margin="{StaticResource PadCard}">
-            <TextBlock Text="OUTPUT PARAMETERS" Style="{StaticResource SectionLabelText}" Margin="{StaticResource GapBottomMd}" />
-
-            <Grid Margin="{StaticResource GapBottomXs}">
-              <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="*" />
-                <ColumnDefinition Width="Auto" />
-              </Grid.ColumnDefinitions>
-              <TextBlock Grid.Column="0" Text="Brightness" Style="{StaticResource SecondaryText}" />
-              <TextBlock Grid.Column="1" Text="{Binding GlobalBrightness, StringFormat={}{0:0}%}" Style="{StaticResource MonoValueText}" />
-            </Grid>
-            <Slider Minimum="0" Maximum="100" TickFrequency="1" IsSnapToTickEnabled="True"
-                    AutomationProperties.Name="Global Brightness"
-                    Value="{Binding GlobalBrightness, Mode=TwoWay}"
-                    Margin="{StaticResource GapBottomMd}" />
-
-            <Grid Margin="{StaticResource GapBottomXs}">
-              <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="*" />
-                <ColumnDefinition Width="Auto" />
-              </Grid.ColumnDefinitions>
-              <TextBlock Grid.Column="0" Text="Animation Speed" Style="{StaticResource SecondaryText}" />
-              <TextBlock Grid.Column="1" Text="{Binding GlobalSpeedHz, StringFormat={}{0:0.00} Hz}" Style="{StaticResource MonoValueText}" />
-            </Grid>
-            <Slider Minimum="0.1" Maximum="2.0" SmallChange="0.05"
-                    AutomationProperties.Name="Animation Speed"
-                    IsEnabled="{Binding GlobalShowSpeed}"
-                    Value="{Binding GlobalSpeedHz, Mode=TwoWay}"
-                    Margin="{StaticResource GapBottomLg}" />
-
-            <!-- Pipeline & Frame Rate Status -->
-            <Border Background="{StaticResource CanvasBrush}"
-                    BorderBrush="{StaticResource BorderBrush}"
-                    BorderThickness="{StaticResource Hairline}"
-                    CornerRadius="{StaticResource RadiusTight}"
-                    Padding="{StaticResource PadMd}"
-                    Margin="{StaticResource GapBottomLg}">
-              <StackPanel>
-                <TextBlock Text="PIPELINE ENGINE" Style="{StaticResource SectionLabelText}" Margin="{StaticResource GapBottomXs}" />
-                <StackPanel Orientation="Horizontal" Margin="{StaticResource GapBottomSm}">
-                  <Ellipse>
-                    <Ellipse.Style>
-                      <Style TargetType="Ellipse" BasedOn="{StaticResource StatusDot}">
-                        <Setter Property="Fill" Value="{StaticResource TextMutedBrush}" />
-                        <Style.Triggers>
-                          <DataTrigger Binding="{Binding PipelineIsStreaming}" Value="True">
-                            <Setter Property="Fill" Value="{StaticResource AccentBrush}" />
-                          </DataTrigger>
-                        </Style.Triggers>
-                      </Style>
-                    </Ellipse.Style>
-                  </Ellipse>
-                  <TextBlock Text="{Binding PipelineStateText}" Style="{StaticResource MonoSmallText}" />
-                </StackPanel>
-                <Grid>
-                  <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="*" />
-                    <ColumnDefinition Width="90" />
-                  </Grid.ColumnDefinitions>
-                  <TextBlock Grid.Column="0" Text="Target FPS" Style="{StaticResource MutedText}" />
-                  <ComboBox Grid.Column="1" ItemsSource="{Binding FpsOptions}" SelectedItem="{Binding TargetFps, Mode=TwoWay}"
-                            AutomationProperties.Name="Target Frame Rate" />
-                </Grid>
-              </StackPanel>
-            </Border>
-
-            <!-- Live Software vs. Onboard Hardware ROM -->
-            <TextBlock Text="LIVE SOFTWARE STREAM" Style="{StaticResource SectionLabelText}" Margin="{StaticResource GapBottomXs}" />
-            <TextBlock Text="Pushes current effect to RAM across all synced devices immediately."
-                       Style="{StaticResource MutedText}" TextWrapping="Wrap" Margin="{StaticResource GapBottomSm}" />
-            <Button Content="Apply Live to All"
-                    Style="{StaticResource AccentButton}"
-                    Command="{Binding ApplyGlobalCommand}"
-                    HorizontalAlignment="Stretch"
-                    Margin="{StaticResource GapBottomLg}" />
-
-            <Border BorderBrush="{StaticResource BorderBrush}" BorderThickness="{StaticResource HairlineTop}" Padding="{StaticResource PadNone}" Margin="{StaticResource GapBottomMd}" />
-
-            <TextBlock Text="ONBOARD HARDWARE MEMORY (ROM)" Style="{StaticResource SectionLabelText}" Foreground="{StaticResource RomGoldBrush}" Margin="{StaticResource GapBottomXs}" />
-            <TextBlock Text="Flashes current static color into controller flash memory so lighting persists on cold boot."
-                       Style="{StaticResource MutedText}" TextWrapping="Wrap" Margin="{StaticResource GapBottomSm}" />
-            <Button Content="Write All to ROM"
-                    Style="{StaticResource RomWriteButton}"
-                    Command="{Binding SaveAllToHardwareCommand}"
-                    HorizontalAlignment="Stretch"
-                    Margin="{StaticResource GapBottomMd}" />
-
-            <TextBlock Text="{Binding GlobalStatusNotice}" Style="{StaticResource SecondaryText}" TextWrapping="Wrap" />
-          </StackPanel>
-        </ScrollViewer>
-      </Border>
-    </Grid>
   </Grid>
 </UserControl>

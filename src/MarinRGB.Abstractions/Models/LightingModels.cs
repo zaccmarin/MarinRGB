@@ -19,13 +19,15 @@ public sealed record EffectParameterDescriptor(
 public sealed class ZoneLightingConfig
 {
     public string ZoneId { get; set; } = string.Empty;
+    public string? Alias { get; set; }
     public bool Enabled { get; set; } = true;
     public bool UseDeviceColor { get; set; } = true;
-    public string ColorHex { get; set; } = "#4F8CFF";
+    public string ColorHex { get; set; } = "#D4A73A";
 
     public ZoneLightingConfig Clone() => new()
     {
         ZoneId = ZoneId,
+        Alias = Alias,
         Enabled = Enabled,
         UseDeviceColor = UseDeviceColor,
         ColorHex = ColorHex

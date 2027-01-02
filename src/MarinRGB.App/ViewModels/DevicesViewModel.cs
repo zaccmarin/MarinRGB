@@ -8,7 +8,7 @@ using MarinRGB.App.Bootstrap;
 namespace MarinRGB.App.ViewModels;
 
 /// <summary>
-/// Dedicated ViewModel for the Devices &amp; Per-Zone Inspector tab, separated from Global Lighting studio logic.
+/// Dedicated ViewModel for the Devices overview grid and focused per-device/per-zone configuration view.
 /// </summary>
 public sealed partial class DevicesViewModel : ObservableObject
 {
@@ -18,9 +18,11 @@ public sealed partial class DevicesViewModel : ObservableObject
     private bool _loadingDevice;
     private bool _loadingZone;
 
+    public ObservableCollection<DeviceListItemViewModel> AllDevices => _lighting.AllDevices;
     public ObservableCollection<DeviceListItemViewModel> Controllers => _lighting.Controllers;
     public ObservableCollection<DeviceListItemViewModel> Peripherals => _lighting.Peripherals;
     public ObservableCollection<DeviceListItemViewModel> Bridges => _lighting.Bridges;
+    public IReadOnlyList<NamedColorSwatch> NamedSwatches => _lighting.NamedSwatches;
     public IReadOnlyList<string> QuickSwatches => _lighting.QuickSwatches;
     public IAsyncRelayCommand RescanCommand => _lighting.RescanCommand;
 
@@ -31,12 +33,22 @@ public sealed partial class DevicesViewModel : ObservableObject
     public bool HasPeripherals => _lighting.HasPeripherals;
     public bool HasBridges => _lighting.HasBridges;
     public bool HasAnyDevices => _lighting.HasAnyDevices;
+    public bool HasFaultedDevices => _lighting.HasFaultedDevices;
     public string DeviceSummaryText => _lighting.DeviceSummaryText;
 
+    public string OverviewSubtitle => _lighting.AllDevices.Count switch
+    {
+        0 => "0 devices",
+        1 => "1 device",
+        var n => $"{n} devices"
+    };
+
+    [ObservableProperty] private bool _isViewingDeviceDetail;
     [ObservableProperty] private DeviceListItemViewModel? _selectedDevice;
     [ObservableProperty] private DeviceZoneItemViewModel? _selectedZone;
     [ObservableProperty] private string _deviceAlias = string.Empty;
-    [ObservableProperty] private string _deviceSubtitle = string.Empty;
+    [ObservableProperty] private string _deviceHardwareInfo = string.Empty;
+    [ObservableProperty] private bool _deviceEnabled = true;
     [ObservableProperty] private bool _deviceSyncWithGlobal = true;
     [ObservableProperty] private LightingMode _deviceMode = LightingMode.Static;
     [ObservableProperty] private string _devicePrimaryHex = "#D4A73A";
@@ -44,7 +56,9 @@ public sealed partial class DevicesViewModel : ObservableObject
     [ObservableProperty] private string _devicePreviewHex = "#D4A73A";
     [ObservableProperty] private bool _deviceSupportsHardwareSave;
     [ObservableProperty] private string _deviceHardwareSaveNote = string.Empty;
-    [ObservableProperty] private string _zoneColorHex = "#4F8CFF";
+    [ObservableProperty] private string _zoneAlias = string.Empty;
+    [ObservableProperty] private string _zoneHardwareSubtitle = string.Empty;
+    [ObservableProperty] private string _zoneColorHex = "#D4A73A";
     [ObservableProperty] private bool _zoneUseCustomColor;
     [ObservableProperty] private string _zoneEditorTitle = "Select a zone";
     [ObservableProperty] private string _deviceStatusNotice = string.Empty;
@@ -84,9 +98,14 @@ public sealed partial class DevicesViewModel : ObservableObject
                 break;
             case nameof(LightingViewModel.HasAnyDevices):
                 OnPropertyChanged(nameof(HasAnyDevices));
+                OnPropertyChanged(nameof(OverviewSubtitle));
+                break;
+            case nameof(LightingViewModel.HasFaultedDevices):
+                OnPropertyChanged(nameof(HasFaultedDevices));
                 break;
             case nameof(LightingViewModel.DeviceSummaryText):
                 OnPropertyChanged(nameof(DeviceSummaryText));
+                OnPropertyChanged(nameof(OverviewSubtitle));
                 break;
         }
     }
@@ -94,10 +113,14 @@ public sealed partial class DevicesViewModel : ObservableObject
     private void OnDevicesRebuilt()
     {
         var previousId = SelectedDevice?.DeviceId;
-        SelectedDevice = _lighting.AllDevices.FirstOrDefault(d => string.Equals(d.DeviceId, previousId, StringComparison.OrdinalIgnoreCase))
-                         ?? _lighting.AllDevices.FirstOrDefault();
+        SelectedDevice = _lighting.AllDevices.FirstOrDefault(d => string.Equals(d.DeviceId, previousId, StringComparison.OrdinalIgnoreCase));
+        if (SelectedDevice is null)
+        {
+            IsViewingDeviceDetail = false;
+        }
         UpdateDeviceSelectionFlags();
-        LoadSelectedDeviceIntoInspector();
+        LoadSelectedDeviceIntoInspector(preserveZone: true);
+        OnPropertyChanged(nameof(OverviewSubtitle));
     }
 
     private void OnDevicePreviewUpdated(DeviceListItemViewModel item, string hex)
@@ -116,6 +139,7 @@ public sealed partial class DevicesViewModel : ObservableObject
             if (_lighting.ActiveProfile.Devices.TryGetValue(vm.DeviceId, out var cfg))
             {
                 DeviceSyncWithGlobal = cfg.SyncWithGlobal;
+                DeviceEnabled = cfg.Enabled;
             }
             _loadingDevice = false;
             RefreshSelectedDeviceZones();
@@ -123,12 +147,22 @@ public sealed partial class DevicesViewModel : ObservableObject
     }
 
     [RelayCommand]
-    private void SelectItem(DeviceListItemViewModel? item)
+    private void OpenDeviceDetail(DeviceListItemViewModel? item)
     {
         if (item is null) return;
         SelectedDevice = item;
         UpdateDeviceSelectionFlags();
-        LoadSelectedDeviceIntoInspector();
+        LoadSelectedDeviceIntoInspector(preserveZone: false);
+        IsViewingDeviceDetail = true;
+    }
+
+    [RelayCommand]
+    private void SelectItem(DeviceListItemViewModel? item) => OpenDeviceDetail(item);
+
+    [RelayCommand]
+    private void BackToOverview()
+    {
+        IsViewingDeviceDetail = false;
     }
 
     [RelayCommand]
@@ -151,11 +185,19 @@ public sealed partial class DevicesViewModel : ObservableObject
     {
         if (SelectedDevice is null) return;
         if (!_lighting.ActiveProfile.Devices.TryGetValue(SelectedDevice.DeviceId, out var cfg)) return;
-        cfg.ZoneOverrides.Clear();
+        foreach (var zc in cfg.ZoneOverrides.Values)
+        {
+            zc.UseDeviceColor = true;
+            zc.Enabled = true;
+        }
+        foreach (var z in SelectedDevice.Zones)
+        {
+            z.Enabled = true;
+        }
         _lighting.UpdateZoneLabels(SelectedDevice, cfg);
         LoadSelectedZoneIntoEditor();
         _lighting.PushAndSave();
-        DeviceStatusNotice = $"Reset all zones on {SelectedDevice.DisplayName} to follow device color.";
+        DeviceStatusNotice = $"Reset all lighting zones on {SelectedDevice.DisplayName} to follow the device colour.";
     }
 
     [RelayCommand]
@@ -164,7 +206,7 @@ public sealed partial class DevicesViewModel : ObservableObject
         if (SelectedDevice is null) return;
         _lighting.PushAndSave();
         _comp.LightingPipeline.ForceRefresh();
-        DeviceStatusNotice = $"Live frame applied to {SelectedDevice.DisplayName}.";
+        DeviceStatusNotice = $"Updated lighting on {SelectedDevice.DisplayName}.";
     }
 
     [RelayCommand]
@@ -198,7 +240,7 @@ public sealed partial class DevicesViewModel : ObservableObject
         var proxy = selected.Proxy;
 
         IsSavingRom = true;
-        DeviceStatusNotice = $"Writing {color.ToHex()} to {selected.DisplayName} onboard ROM...";
+        DeviceStatusNotice = $"Saving {color.ToHex()} into {selected.DisplayName} onboard memory...";
         try
         {
             var (ok, msg) = await Task.Run(() =>
@@ -206,7 +248,7 @@ public sealed partial class DevicesViewModel : ObservableObject
                 var success = proxy.TrySaveHardwareFallback(color, brightness, out var m);
                 return (success, m);
             });
-            DeviceStatusNotice = ok ? msg : $"ROM write failed: {msg}";
+            DeviceStatusNotice = ok ? $"Saved to onboard memory ({msg})." : $"Could not save to device memory: {msg}";
         }
         finally
         {
@@ -217,9 +259,20 @@ public sealed partial class DevicesViewModel : ObservableObject
     partial void OnDeviceAliasChanged(string value)
     {
         if (_loadingDevice || SelectedDevice is null) return;
-        SelectedDevice.DisplayName = value;
+        var trimmed = string.IsNullOrWhiteSpace(value) ? SelectedDevice.HardwareName : value;
+        SelectedDevice.DisplayName = trimmed;
         SelectedDeviceConfig().Alias = value;
+        _lighting.RebuildTargetOptions();
         _saveProfile();
+    }
+
+    partial void OnDeviceEnabledChanged(bool value)
+    {
+        if (_loadingDevice || SelectedDevice is null) return;
+        SelectedDevice.Enabled = value;
+        var cfg = SelectedDeviceConfig();
+        var eff = cfg.SyncWithGlobal ? _lighting.ActiveProfile.GlobalLighting : cfg;
+        DevicePreviewHex = !value || eff.Mode == LightingMode.Off ? "#000000" : eff.PrimaryColorHex;
     }
 
     partial void OnDeviceSyncWithGlobalChanged(bool value)
@@ -230,8 +283,9 @@ public sealed partial class DevicesViewModel : ObservableObject
         SelectedDevice.SyncBadge = value ? "Synced" : "Custom";
         _lighting.UpdateZoneLabels(SelectedDevice, cfg);
         _lighting.PushAndSave();
-        LoadSelectedDeviceIntoInspector();
+        LoadSelectedDeviceIntoInspector(preserveZone: true);
         _lighting.RefreshRowSummaries();
+        _lighting.LoadTargetIntoEditor();
     }
 
     partial void OnDeviceBrightnessChanged(double value)
@@ -247,6 +301,21 @@ public sealed partial class DevicesViewModel : ObservableObject
         _lighting.UpdateZoneLabels(SelectedDevice, cfg);
         _lighting.PushAndSave();
         _lighting.RefreshRowSummaries();
+    }
+
+    partial void OnZoneAliasChanged(string value)
+    {
+        if (_loadingZone || SelectedDevice is null || SelectedZone is null) return;
+        var cfg = SelectedDeviceConfig();
+        if (!cfg.ZoneOverrides.TryGetValue(SelectedZone.ZoneId, out var zc))
+        {
+            zc = new ZoneLightingConfig { ZoneId = SelectedZone.ZoneId, Enabled = SelectedZone.Enabled, ColorHex = ZoneColorHex };
+            cfg.ZoneOverrides[SelectedZone.ZoneId] = zc;
+        }
+        zc.Alias = string.IsNullOrWhiteSpace(value) ? null : value.Trim();
+        SelectedZone.DisplayName = string.IsNullOrWhiteSpace(value) ? SelectedZone.HardwareName : value.Trim();
+        ZoneEditorTitle = SelectedZone.DisplayName;
+        _saveProfile();
     }
 
     partial void OnZoneUseCustomColorChanged(bool value)
@@ -302,7 +371,7 @@ public sealed partial class DevicesViewModel : ObservableObject
         ZoneUseCustomColor = true;
         _loadingZone = false;
 
-        // Keep PrimaryColorHex aligned with the primary zone (index 0) so Write-to-ROM always flashes the desired color.
+        // Keep PrimaryColorHex aligned with the primary zone (index 0) so Save-to-Device always stores the desired colour.
         if (SelectedZone.ZoneIndex == 0 || SelectedDevice.Zones.Count <= 1)
         {
             cfg.PrimaryColorHex = hex;
@@ -345,14 +414,16 @@ public sealed partial class DevicesViewModel : ObservableObject
             SelectedDeviceZones.Add(z);
         }
         SelectedZone = SelectedDeviceZones.FirstOrDefault(z => previousZoneId is not null && z.ZoneId.Equals(previousZoneId, StringComparison.OrdinalIgnoreCase))
-                       ?? SelectedDeviceZones.FirstOrDefault();
+                       ?? (SelectedDeviceZones.Count == 1 ? SelectedDeviceZones[0] : null);
         foreach (var z in SelectedDeviceZones) z.IsSelected = ReferenceEquals(z, SelectedZone);
         OnPropertyChanged(nameof(HasSelectedZone));
         LoadSelectedZoneIntoEditor();
     }
 
-    private void LoadSelectedDeviceIntoInspector()
+    private void LoadSelectedDeviceIntoInspector(bool preserveZone)
     {
+        var previousZoneId = preserveZone ? SelectedZone?.ZoneId : null;
+
         _loadingDevice = true;
         SelectedModuleControls.Clear();
         SelectedDeviceZones.Clear();
@@ -363,7 +434,8 @@ public sealed partial class DevicesViewModel : ObservableObject
             var cfg = SelectedDeviceConfig();
             var eff = cfg.SyncWithGlobal ? profile.GlobalLighting : cfg;
             DeviceAlias = SelectedDevice.DisplayName;
-            DeviceSubtitle = SelectedDevice.Subtitle;
+            DeviceHardwareInfo = $"Connected via {SelectedDevice.Subtitle}";
+            DeviceEnabled = cfg.Enabled;
             DeviceSyncWithGlobal = cfg.SyncWithGlobal;
             DeviceMode = eff.Mode;
             DevicePrimaryHex = eff.PrimaryColorHex;
@@ -371,14 +443,19 @@ public sealed partial class DevicesViewModel : ObservableObject
             DeviceSupportsHardwareSave = SelectedDevice.SupportsHardwareSave;
             DeviceHardwareSaveNote = SelectedDevice.SupportsHardwareSave
                 ? SelectedDevice.HardwareSaveNote
-                : "Software-only controller — MarinRGB Hardware Service re-applies color at boot.";
-            DevicePreviewHex = eff.Mode == LightingMode.Off ? "#000000" : eff.PrimaryColorHex;
+                : "This device does not have onboard lighting memory. MarinRGB keeps your colours active while running.";
+            DevicePreviewHex = !cfg.Enabled || eff.Mode == LightingMode.Off ? "#000000" : eff.PrimaryColorHex;
 
             _lighting.UpdateZoneLabels(SelectedDevice, cfg);
             foreach (var z in SelectedDevice.Zones) SelectedDeviceZones.Add(z);
             foreach (var c in SelectedDevice.ModuleControls) SelectedModuleControls.Add(c);
 
-            SelectedZone = SelectedDeviceZones.FirstOrDefault();
+            // Progressive disclosure: open the zone editor automatically only when there is a single zone,
+            // or restore the user's previous selection; for multi-zone devices let them pick a zone first.
+            SelectedZone = previousZoneId is not null
+                ? SelectedDeviceZones.FirstOrDefault(z => z.ZoneId.Equals(previousZoneId, StringComparison.OrdinalIgnoreCase))
+                : (SelectedDeviceZones.Count == 1 ? SelectedDeviceZones[0] : null);
+
             foreach (var z in SelectedDeviceZones) z.IsSelected = ReferenceEquals(z, SelectedZone);
         }
         else
@@ -403,13 +480,17 @@ public sealed partial class DevicesViewModel : ObservableObject
             var cfg = SelectedDeviceConfig();
             var eff = cfg.SyncWithGlobal ? profile.GlobalLighting : cfg;
             cfg.ZoneOverrides.TryGetValue(SelectedZone.ZoneId, out var zc);
-            ZoneEditorTitle = $"{SelectedZone.DisplayName} · {SelectedZone.LedSummary}";
+            ZoneEditorTitle = SelectedZone.DisplayName;
+            ZoneAlias = zc?.Alias ?? string.Empty;
+            ZoneHardwareSubtitle = $"Hardware connection: {SelectedZone.HardwareName} · {SelectedZone.LedSummary}";
             ZoneUseCustomColor = !cfg.SyncWithGlobal && zc is { UseDeviceColor: false };
             ZoneColorHex = ZoneUseCustomColor && zc is not null ? zc.ColorHex : eff.PrimaryColorHex;
         }
         else
         {
             ZoneEditorTitle = "Select a zone";
+            ZoneAlias = string.Empty;
+            ZoneHardwareSubtitle = string.Empty;
             ZoneUseCustomColor = false;
         }
         OnPropertyChanged(nameof(HasSelectedZone));

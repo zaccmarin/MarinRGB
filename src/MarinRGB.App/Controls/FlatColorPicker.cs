@@ -43,17 +43,17 @@ public sealed class FlatColorPicker : UserControl
     {
         Focusable = true;
 
-        var grid = new Grid { MinHeight = 96 };
+        var grid = new Grid { MinHeight = 110 };
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(10) });
-        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(20) });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(12) });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(24) });
 
         _svMarker = new Ellipse
         {
-            Width = 10,
-            Height = 10,
+            Width = 14,
+            Height = 14,
             Stroke = Brushes.White,
-            StrokeThickness = 1.5,
+            StrokeThickness = 2.0,
             IsHitTestVisible = false
         };
         var svOverlay = new Canvas { IsHitTestVisible = false };
@@ -67,9 +67,10 @@ public sealed class FlatColorPicker : UserControl
 
         var svBorder = new Border
         {
-            BorderBrush = TryFindResource("BorderBrush") as Brush ?? Brushes.Gray,
+            BorderBrush = TryFindResource("BorderStrongBrush") as Brush ?? Brushes.Gray,
             BorderThickness = new Thickness(1),
-            CornerRadius = new CornerRadius(2),
+            CornerRadius = new CornerRadius(4),
+            ClipToBounds = true,
             Child = _svSurface
         };
 
@@ -85,23 +86,25 @@ public sealed class FlatColorPicker : UserControl
 
         _hueMarker = new Border
         {
-            Height = 3,
+            Height = 5,
+            CornerRadius = new CornerRadius(2.5),
             Background = Brushes.White,
             BorderBrush = Brushes.Black,
-            BorderThickness = new Thickness(0.5),
+            BorderThickness = new Thickness(0.8),
             VerticalAlignment = VerticalAlignment.Top,
             IsHitTestVisible = false
         };
-        _hueSurface = new Border { Background = HueSpectrumBrush, Cursor = Cursors.SizeNS };
+        _hueSurface = new Border { Background = HueSpectrumBrush, Cursor = Cursors.SizeNS, CornerRadius = new CornerRadius(3) };
         var hueGrid = new Grid();
         hueGrid.Children.Add(_hueSurface);
         hueGrid.Children.Add(_hueMarker);
 
         var hueBorder = new Border
         {
-            BorderBrush = TryFindResource("BorderBrush") as Brush ?? Brushes.Gray,
+            BorderBrush = TryFindResource("BorderStrongBrush") as Brush ?? Brushes.Gray,
             BorderThickness = new Thickness(1),
-            CornerRadius = new CornerRadius(2),
+            CornerRadius = new CornerRadius(4),
+            ClipToBounds = true,
             Child = hueGrid
         };
         Grid.SetColumn(hueBorder, 2);
@@ -225,12 +228,12 @@ public sealed class FlatColorPicker : UserControl
     {
         if (_svSurface.ActualWidth > 0 && _svSurface.ActualHeight > 0)
         {
-            Canvas.SetLeft(_svMarker, _sat * _svSurface.ActualWidth - 5);
-            Canvas.SetTop(_svMarker, (1.0 - _val) * _svSurface.ActualHeight - 5);
+            Canvas.SetLeft(_svMarker, _sat * _svSurface.ActualWidth - 7);
+            Canvas.SetTop(_svMarker, (1.0 - _val) * _svSurface.ActualHeight - 7);
         }
         if (_hueSurface.ActualHeight > 0)
         {
-            _hueMarker.Margin = new Thickness(0, Math.Clamp((_hue / 360.0) * _hueSurface.ActualHeight - 1.5, 0, Math.Max(0, _hueSurface.ActualHeight - 3)), 0, 0);
+            _hueMarker.Margin = new Thickness(0, Math.Clamp((_hue / 360.0) * _hueSurface.ActualHeight - 2.5, 0, Math.Max(0, _hueSurface.ActualHeight - 5)), 0, 0);
         }
     }
 

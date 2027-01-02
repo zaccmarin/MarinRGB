@@ -8,6 +8,8 @@
         <ResourceDictionary Source="Themes/Theme.xaml" />
       </ResourceDictionary.MergedDictionaries>
 
+      <Visibility x:Key="HelpHintVisibility">Collapsed</Visibility>
+
       <conv:HexToBrushConverter x:Key="HexToBrush" />
       <conv:PresetToBrushConverter x:Key="PresetToBrush" />
       <conv:FriendlyModeNameConverter x:Key="FriendlyName" />

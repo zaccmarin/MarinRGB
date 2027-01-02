@@ -84,7 +84,7 @@ public sealed class RadialGaugeControl : FrameworkElement
         }
 
         var center = new Point(ActualWidth / 2, ActualHeight / 2);
-        var radius = (size / 2) - 4;
+        var radius = (size / 2) - 3.5;
         var dpi = VisualTreeHelper.GetDpi(this).PixelsPerDip;
 
         // Track ring
@@ -112,12 +112,15 @@ public sealed class RadialGaugeControl : FrameworkElement
             dc.DrawGeometry(null, arcPen, geom);
         }
 
-        // Center labels (Temp° / Duty%)
+        // Center labels (Temp° / Duty%) scaled to fit inside the ring without clipping
+        var tempFontSize = Math.Clamp(size * 0.24, 9.5, 12.5);
+        var dutyFontSize = Math.Clamp(size * 0.19, 8.0, 9.5);
         var tempText = TempC > 0 ? $"{TempC:0}°" : "--°";
-        var ftTemp = new FormattedText(tempText, CultureInfo.InvariantCulture, FlowDirection.LeftToRight, _typeface, 12.5, _textPrimary, dpi);
-        dc.DrawText(ftTemp, new Point(center.X - ftTemp.Width / 2, center.Y - ftTemp.Height / 2 - 5));
-
-        var ftDuty = new FormattedText($"{pct:0}%", CultureInfo.InvariantCulture, FlowDirection.LeftToRight, _typeface, 9.5, _textMuted, dpi);
-        dc.DrawText(ftDuty, new Point(center.X - ftDuty.Width / 2, center.Y + 4));
+        var ftTemp = new FormattedText(tempText, CultureInfo.InvariantCulture, FlowDirection.LeftToRight, _typeface, tempFontSize, _textPrimary, dpi);
+        var ftDuty = new FormattedText($"{pct:0}%", CultureInfo.InvariantCulture, FlowDirection.LeftToRight, _typeface, dutyFontSize, _textMuted, dpi);
+        var totalH = ftTemp.Height + ftDuty.Height - 2;
+        var topY = center.Y - totalH / 2;
+        dc.DrawText(ftTemp, new Point(center.X - ftTemp.Width / 2, topY));
+        dc.DrawText(ftDuty, new Point(center.X - ftDuty.Width / 2, topY + ftTemp.Height - 2));
     }
 }

@@ -29,6 +29,8 @@ public sealed class AppProfile
         set => _fanCurves = EnsureOrdinalIgnoreCase(value);
     }
 
+    public CoolingPresetMode? CoolingPreset { get; set; }
+
     public List<LightingPreset> CustomPresets { get; set; } = new();
 
     private static Dictionary<string, T> EnsureOrdinalIgnoreCase<T>(Dictionary<string, T>? source) =>
@@ -45,6 +47,7 @@ public sealed class AppProfile
         GlobalLighting = GlobalLighting.Clone(),
         Devices = Devices.ToDictionary(kv => kv.Key, kv => kv.Value.Clone(), StringComparer.OrdinalIgnoreCase),
         FanCurves = FanCurves.ToDictionary(kv => kv.Key, kv => kv.Value.Clone(), StringComparer.OrdinalIgnoreCase),
+        CoolingPreset = CoolingPreset,
         CustomPresets = CustomPresets.ToList()
     };
 }
@@ -55,6 +58,9 @@ public sealed class AppSettings
     public bool MinimizeToTray { get; set; } = true;
     public bool StartWithWindows { get; set; } = false;
     public bool HasCompletedFirstRunSetup { get; set; } = false;
+    public bool DismissedLightingGuide { get; set; } = false;
+    public bool ShowHints { get; set; } = false;
+    public bool PreferAdvancedCooling { get; set; } = false;
     public int TelemetryPollIntervalMs { get; set; } = 1000;
     public int TargetFrameRateHz { get; set; } = 25;
 }

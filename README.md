@@ -38,7 +38,7 @@ Grab `MarinRGB-<version>-x64.msi` from [Releases](https://github.com/zaccmarin/M
 Because releases are not code-signed, Windows SmartScreen will usually prompt on first run. Click **More info -> Run anyway**, or verify the file hash against `SHA256SUMS.txt`:
 
 ```powershell
-Get-FileHash .\MarinRGB-1.0.8-x64.msi -Algorithm SHA256
+Get-FileHash .\MarinRGB-1.1.0-x64.msi -Algorithm SHA256
 ```
 
 ## Build from Source

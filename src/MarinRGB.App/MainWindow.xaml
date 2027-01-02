@@ -7,15 +7,15 @@
         xmlns:vm="clr-namespace:MarinRGB.App.ViewModels"
         Title="MarinRGB"
         Icon="pack://application:,,,/Assets/MarinRGB.ico"
-        Width="1320" Height="820"
-        MinWidth="1020" MinHeight="660"
+        Width="1260" Height="720"
+        MinWidth="1040" MinHeight="640"
         Background="{StaticResource CanvasBrush}"
         Foreground="{StaticResource TextPrimaryBrush}"
         WindowStartupLocation="CenterScreen"
         WindowStyle="None"
         ResizeMode="CanResize">
   <WindowChrome.WindowChrome>
-    <WindowChrome CaptionHeight="42" CornerRadius="0" GlassFrameThickness="0" ResizeBorderThickness="5" />
+    <WindowChrome CaptionHeight="44" CornerRadius="0" GlassFrameThickness="0" ResizeBorderThickness="5" />
   </WindowChrome.WindowChrome>
 
   <Border BorderBrush="{StaticResource BorderStrongBrush}">
@@ -34,19 +34,20 @@
     </Border.Style>
     <Grid>
       <Grid.RowDefinitions>
-        <RowDefinition Height="42" />
+        <RowDefinition Height="44" />
         <RowDefinition Height="*" />
-        <RowDefinition Height="32" />
+        <RowDefinition Height="28" />
       </Grid.RowDefinitions>
 
-      <!-- Top Tab Navbar (tabs + draggable space + Profile switcher + baked-in Min/Max/Close) -->
+      <!-- Top Tab Navbar (Brand + Tabs + Profile switcher + Windows 11 Caption Controls) -->
       <Border Grid.Row="0"
-              Background="{StaticResource CanvasBrush}"
+              Background="{StaticResource InsetBrush}"
               BorderBrush="{StaticResource BorderStrongBrush}"
               BorderThickness="{StaticResource HairlineBottom}"
               Panel.ZIndex="2">
         <Grid>
           <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="Auto" />
             <ColumnDefinition Width="Auto" />
             <ColumnDefinition Width="*" />
             <ColumnDefinition Width="Auto" />
@@ -55,8 +56,24 @@
             <ColumnDefinition Width="Auto" />
           </Grid.ColumnDefinitions>
 
-          <!-- Top Tab Strip -->
+          <!-- Brand mark in top-left -->
           <StackPanel Grid.Column="0"
+                      Orientation="Horizontal"
+                      VerticalAlignment="Center"
+                      Margin="16,0,10,0">
+            <Image Source="pack://application:,,,/Assets/MarinRGB.png"
+                   Width="22" Height="22"
+                   Margin="0,0,9,0"
+                   RenderOptions.BitmapScalingMode="HighQuality" />
+            <TextBlock Text="MarinRGB"
+                       FontFamily="{StaticResource UiDisplayFont}"
+                       FontSize="14.5"
+                       FontWeight="SemiBold"
+                       Foreground="{StaticResource TextPrimaryBrush}" />
+          </StackPanel>
+
+          <!-- Top Tab Strip -->
+          <StackPanel Grid.Column="1"
                       Orientation="Horizontal"
                       VerticalAlignment="Bottom"
                       Margin="{StaticResource TopTabStripMargin}"
@@ -73,34 +90,36 @@
                          IsChecked="{Binding ActiveTabIndex, Converter={StaticResource IntEquals}, ConverterParameter=4}" />
           </StackPanel>
 
-          <!-- Profile Quick Switcher baked into top bar -->
-          <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center" Margin="{StaticResource GapRightMd}"
+          <!-- Profile Quick Switcher -->
+          <StackPanel Grid.Column="3" Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,14,0"
                       WindowChrome.IsHitTestVisibleInChrome="True">
-            <TextBlock Text="Profile" Style="{StaticResource MutedText}" Margin="{StaticResource GapRightXs}" />
-            <ComboBox Width="160"
-                      Height="26"
+            <TextBlock Text="Profile" Style="{StaticResource SecondaryText}" Margin="0,0,8,0" />
+            <ComboBox Width="148"
+                      Height="28"
                       ItemsSource="{Binding ProfileNames}"
                       SelectedItem="{Binding ActiveProfileName, Mode=TwoWay}"
                       AutomationProperties.Name="Active Profile"
-                      ToolTip="Switch active lighting &amp; cooling rig profile" />
+                      ToolTip="Switch your active lighting and cooling profile" />
             <Button Content="+"
                     Style="{StaticResource CompactButton}"
+                    Padding="9,3"
+                    Height="28"
                     AutomationProperties.Name="Manage Profiles"
-                    ToolTip="Manage or create profiles in Library"
+                    ToolTip="Create or manage profiles in Library"
                     Command="{Binding NavigateTabCommand}"
                     CommandParameter="3"
-                    Margin="{StaticResource GapLeftSm}" />
+                    Margin="6,0,0,0" />
           </StackPanel>
 
-          <!-- Native Windows 11 style Minimize / Maximize-Restore / Close -->
-          <Button Grid.Column="3" Style="{StaticResource ChromeButton}" Click="MinimizeClick"
+          <!-- Native Windows 11 Caption Controls -->
+          <Button Grid.Column="4" Style="{StaticResource ChromeButton}" Click="MinimizeClick"
                   AutomationProperties.Name="Minimize" ToolTip="Minimize" WindowChrome.IsHitTestVisibleInChrome="True">
             <Path Width="10" Height="10"
                   Data="{StaticResource IconWinMinimize}"
                   Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
                   StrokeThickness="1" SnapsToDevicePixels="True" />
           </Button>
-          <Button Grid.Column="4" Style="{StaticResource ChromeButton}" Click="MaximizeClick"
+          <Button Grid.Column="5" Style="{StaticResource ChromeButton}" Click="MaximizeClick"
                   AutomationProperties.Name="Maximize or Restore" ToolTip="Maximize / Restore" WindowChrome.IsHitTestVisibleInChrome="True">
             <Path Width="10" Height="10"
                   Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
@@ -117,7 +136,7 @@
               </Path.Style>
             </Path>
           </Button>
-          <Button Grid.Column="5" Style="{StaticResource ChromeCloseButton}" Click="CloseClick"
+          <Button Grid.Column="6" Style="{StaticResource ChromeCloseButton}" Click="CloseClick"
                   AutomationProperties.Name="Close" ToolTip="Close" WindowChrome.IsHitTestVisibleInChrome="True">
             <Path Width="10" Height="10"
                   Data="{StaticResource IconWinClose}"
@@ -130,14 +149,15 @@
       <!-- Full-Width Active View Workspace -->
       <Grid x:Name="ContentHost" Grid.Row="1" Background="{StaticResource CanvasBrush}" />
 
-      <!-- Footer: MarinRGB brand on bottom-left + Interactive Health & Status Pills -->
+      <!-- Bottom Status Bar -->
       <Border Grid.Row="2"
               Background="{StaticResource PanelBrush}"
               BorderBrush="{StaticResource BorderBrush}"
               BorderThickness="{StaticResource HairlineTop}"
-              Padding="{StaticResource PadBadge}">
+              Padding="10,2">
         <Grid>
           <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="Auto" />
             <ColumnDefinition Width="Auto" />
             <ColumnDefinition Width="Auto" />
             <ColumnDefinition Width="Auto" />
@@ -146,166 +166,100 @@
             <ColumnDefinition Width="Auto" />
           </Grid.ColumnDefinitions>
 
-          <!-- MarinRGB Brand in bottom-left footer -->
-          <Border Grid.Column="0"
-                  BorderBrush="{StaticResource BorderBrush}"
-                  BorderThickness="{StaticResource HairlineRight}"
-                  Padding="{StaticResource PadFooterBrand}"
-                  Margin="{StaticResource GapRightSm}">
-            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-              <Image Source="pack://application:,,,/Assets/MarinRGB.png"
-                     Width="14" Height="14"
-                     Margin="{StaticResource GapRightXs}"
-                     RenderOptions.BitmapScalingMode="HighQuality" />
-              <TextBlock Text="MARINRGB" FontWeight="SemiBold" FontSize="{StaticResource FontSizeSmall}" Foreground="{StaticResource TextPrimaryBrush}" />
-            </StackPanel>
-          </Border>
-
-          <!-- Devices pill -->
-          <Button Grid.Column="1" Style="{StaticResource FooterPillButton}"
+          <!-- Devices readout -->
+          <Button Grid.Column="0" Style="{StaticResource FooterPillButton}"
                   Command="{Binding NavigateTabCommand}" CommandParameter="1"
-                  ToolTip="Click to inspect RGB devices and zone mappings"
-                  Margin="{StaticResource GapRightSm}">
-            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-              <Ellipse>
-                <Ellipse.Style>
-                  <Style TargetType="Ellipse" BasedOn="{StaticResource StatusDot}">
-                    <Setter Property="Fill" Value="{StaticResource StatusOkBrush}" />
-                    <Style.Triggers>
-                      <DataTrigger Binding="{Binding FooterDevicesHasFault}" Value="True">
-                        <Setter Property="Fill" Value="{StaticResource StatusWarnBrush}" />
-                      </DataTrigger>
-                    </Style.Triggers>
-                  </Style>
-                </Ellipse.Style>
-              </Ellipse>
-              <TextBlock Text="{Binding FooterDevicesText}" Style="{StaticResource MonoSmallText}" />
-            </StackPanel>
+                  ToolTip="Open Devices">
+            <TextBlock Text="{Binding FooterDevicesText}" FontSize="{StaticResource FontSizeSmall}" Typography.NumeralAlignment="Tabular">
+              <TextBlock.Style>
+                <Style TargetType="TextBlock" BasedOn="{StaticResource BaseText}">
+                  <Setter Property="Foreground" Value="{StaticResource TextSecondaryBrush}" />
+                  <Style.Triggers>
+                    <DataTrigger Binding="{Binding FooterDevicesHasFault}" Value="True">
+                      <Setter Property="Foreground" Value="{StaticResource StatusWarnBrush}" />
+                      <Setter Property="FontWeight" Value="SemiBold" />
+                    </DataTrigger>
+                  </Style.Triggers>
+                </Style>
+              </TextBlock.Style>
+            </TextBlock>
           </Button>
 
-          <!-- Pipeline pill -->
+          <Border Grid.Column="1" Width="1" Height="12" Background="{StaticResource BorderStrongBrush}" VerticalAlignment="Center" Margin="4,0" />
+
+          <!-- Pipeline readout -->
           <Button Grid.Column="2" Style="{StaticResource FooterPillButton}"
                   Command="{Binding NavigateTabCommand}" CommandParameter="0"
-                  ToolTip="{Binding FooterPipelineTooltip}"
-                  Margin="{StaticResource GapRightSm}">
-            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-              <Ellipse>
-                <Ellipse.Style>
-                  <Style TargetType="Ellipse" BasedOn="{StaticResource StatusDot}">
-                    <Setter Property="Fill" Value="{StaticResource TextMutedBrush}" />
-                    <Style.Triggers>
-                      <DataTrigger Binding="{Binding FooterPipelineActive}" Value="True">
-                        <Setter Property="Fill" Value="{StaticResource AccentBrush}" />
-                      </DataTrigger>
-                    </Style.Triggers>
-                  </Style>
-                </Ellipse.Style>
-              </Ellipse>
-              <TextBlock Text="{Binding FooterPipelineText}" Style="{StaticResource MonoSmallText}" />
-            </StackPanel>
+                  ToolTip="{Binding FooterPipelineTooltip}">
+            <TextBlock Text="{Binding FooterPipelineText}" FontSize="{StaticResource FontSizeSmall}" Foreground="{StaticResource TextSecondaryBrush}" Typography.NumeralAlignment="Tabular" />
           </Button>
 
-          <!-- Cooling pill -->
-          <Button Grid.Column="3" Style="{StaticResource FooterPillButton}"
+          <Border Grid.Column="3" Width="1" Height="12" Background="{StaticResource BorderStrongBrush}" VerticalAlignment="Center" Margin="4,0" />
+
+          <!-- Cooling readout -->
+          <Button Grid.Column="4" Style="{StaticResource FooterPillButton}"
                   Command="{Binding NavigateTabCommand}" CommandParameter="2"
-                  ToolTip="Click to open Fans &amp; Cooling control">
-            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-              <Ellipse>
-                <Ellipse.Style>
-                  <Style TargetType="Ellipse" BasedOn="{StaticResource StatusDot}">
-                    <Setter Property="Fill" Value="{StaticResource StatusWarnBrush}" />
-                    <Style.Triggers>
-                      <DataTrigger Binding="{Binding FooterCoolingActive}" Value="True">
-                        <Setter Property="Fill" Value="{StaticResource StatusOkBrush}" />
-                      </DataTrigger>
-                    </Style.Triggers>
-                  </Style>
-                </Ellipse.Style>
-              </Ellipse>
-              <TextBlock Text="{Binding FooterCoolingText}" Style="{StaticResource MonoSmallText}" />
-            </StackPanel>
+                  ToolTip="Open Fans &amp; Cooling">
+            <TextBlock Text="{Binding FooterCoolingText}" FontSize="{StaticResource FontSizeSmall}" Foreground="{StaticResource TextSecondaryBrush}" Typography.NumeralAlignment="Tabular" />
           </Button>
 
-          <!-- Conflicts actionable pill + interactive popover -->
-          <Grid Grid.Column="5">
+          <!-- Conflicts warning pill (only shown when conflicts > 0) -->
+          <Grid Grid.Column="6" Visibility="{Binding HasRunningConflicts, Converter={StaticResource BoolToVis}}">
             <Button x:Name="ConflictsFooterButton"
                     Command="{Binding ToggleConflictsPopupCommand}"
-                    ToolTip="Vendor RGB/fan services that may fight MarinRGB for hardware access">
+                    ToolTip="Conflicting RGB or fan services running in the background">
               <Button.Style>
                 <Style TargetType="Button" BasedOn="{StaticResource FooterPillButton}">
+                  <Setter Property="Background" Value="{StaticResource StatusWarnSubtleBrush}" />
+                  <Setter Property="BorderBrush" Value="{StaticResource StatusWarnBrush}" />
+                  <Setter Property="Foreground" Value="{StaticResource StatusWarnBrush}" />
+                  <Setter Property="Padding" Value="8,1" />
                   <Style.Triggers>
-                    <!-- While popup is open, let click fall through so StaysOpen=False closes cleanly without immediately re-opening -->
                     <DataTrigger Binding="{Binding IsOpen, ElementName=ConflictsPopup}" Value="True">
                       <Setter Property="IsHitTestVisible" Value="False" />
-                    </DataTrigger>
-                    <DataTrigger Binding="{Binding HasRunningConflicts}" Value="True">
-                      <Setter Property="Background" Value="{StaticResource StatusWarnSubtleBrush}" />
-                      <Setter Property="BorderBrush" Value="{StaticResource StatusWarnBrush}" />
-                      <Setter Property="Foreground" Value="{StaticResource StatusWarnBrush}" />
                     </DataTrigger>
                   </Style.Triggers>
                 </Style>
               </Button.Style>
-              <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                <Ellipse>
-                  <Ellipse.Style>
-                    <Style TargetType="Ellipse" BasedOn="{StaticResource StatusDot}">
-                      <Setter Property="Fill" Value="{StaticResource StatusOkBrush}" />
-                      <Style.Triggers>
-                        <DataTrigger Binding="{Binding HasRunningConflicts}" Value="True">
-                          <Setter Property="Fill" Value="{StaticResource StatusWarnBrush}" />
-                        </DataTrigger>
-                      </Style.Triggers>
-                    </Style>
-                  </Ellipse.Style>
-                </Ellipse>
-                <TextBlock Text="{Binding FooterConflictsText}">
-                  <TextBlock.Style>
-                    <Style TargetType="TextBlock" BasedOn="{StaticResource MonoSmallText}">
-                      <Style.Triggers>
-                        <DataTrigger Binding="{Binding HasRunningConflicts}" Value="True">
-                          <Setter Property="Foreground" Value="{StaticResource StatusWarnBrush}" />
-                          <Setter Property="FontWeight" Value="SemiBold" />
-                        </DataTrigger>
-                      </Style.Triggers>
-                    </Style>
-                  </TextBlock.Style>
-                </TextBlock>
-              </StackPanel>
+              <TextBlock Text="{Binding FooterConflictsText}" FontSize="{StaticResource FontSizeSmall}" FontWeight="SemiBold"
+                         Foreground="{StaticResource StatusWarnBrush}" Typography.NumeralAlignment="Tabular" />
             </Button>
 
             <Popup x:Name="ConflictsPopup"
                    PlacementTarget="{Binding ElementName=ConflictsFooterButton}"
                    Placement="Top"
-                   HorizontalOffset="-220"
+                   HorizontalOffset="-240"
                    VerticalOffset="-6"
                    IsOpen="{Binding IsConflictsPopupOpen, Mode=TwoWay}"
                    StaysOpen="False"
                    AllowsTransparency="True">
               <Border Width="380"
-                      Background="{StaticResource PanelBrush}"
+                      Background="{StaticResource ElevatedBrush}"
                       BorderBrush="{StaticResource BorderStrongBrush}"
                       BorderThickness="{StaticResource Hairline}"
                       CornerRadius="{StaticResource RadiusCard}"
                       Padding="{StaticResource PadCard}">
+                <Border.Effect>
+                  <DropShadowEffect BlurRadius="16" ShadowDepth="4" Opacity="0.55" Color="#000000" />
+                </Border.Effect>
                 <StackPanel>
                   <Grid Margin="{StaticResource GapBottomSm}">
                     <Grid.ColumnDefinitions>
                       <ColumnDefinition Width="*" />
                       <ColumnDefinition Width="Auto" />
                     </Grid.ColumnDefinitions>
-                    <StackPanel Grid.Column="0">
-                      <TextBlock Text="CONFLICTING VENDOR SERVICES" Style="{StaticResource SectionLabelText}" />
-                      <TextBlock Text="Running background services may override RGB or fans." Style="{StaticResource MutedText}" />
+                    <StackPanel Grid.Column="0" Margin="0,0,10,0">
+                      <TextBlock Text="Conflicting background apps" FontSize="14" FontWeight="SemiBold" Margin="0,0,0,2" />
+                      <TextBlock Text="Vendor services that may override RGB or fan control." Style="{StaticResource SecondaryText}" TextWrapping="Wrap" />
                     </StackPanel>
-                    <Button Grid.Column="1" Content="Stop All" Style="{StaticResource WarnButton}"
-                            Command="{Binding StopAllConflictsCommand}" VerticalAlignment="Center" />
+                    <Button Grid.Column="1" Content="Stop all" Style="{StaticResource WarnButton}"
+                            Command="{Binding StopAllConflictsCommand}" VerticalAlignment="Top" />
                   </Grid>
 
                   <ItemsControl ItemsSource="{Binding RunningConflicts}" Margin="{StaticResource GapBottomSm}">
                     <ItemsControl.ItemTemplate>
                       <DataTemplate DataType="{x:Type vm:ConflictRowViewModel}">
-                        <Border BorderBrush="{StaticResource BorderBrush}" BorderThickness="{StaticResource HairlineTop}" Padding="{StaticResource PadSm}">
+                        <Border BorderBrush="{StaticResource BorderBrush}" BorderThickness="{StaticResource HairlineTop}" Padding="4,8">
                           <Grid>
                             <Grid.ColumnDefinitions>
                               <ColumnDefinition Width="*" />
@@ -323,7 +277,7 @@
                     </ItemsControl.ItemTemplate>
                   </ItemsControl>
 
-                  <Button Content="Inspect in Diagnostics →" Style="{StaticResource CompactButton}"
+                  <Button Content="Diagnostics" Style="{StaticResource CompactButton}"
                           Command="{Binding NavigateTabCommand}" CommandParameter="4"
                           HorizontalAlignment="Right" />
                 </StackPanel>
@@ -333,13 +287,13 @@
         </Grid>
       </Border>
 
-      <!-- First-Run Setup Wizard Modal Overlay (Panel.ZIndex above top navbar) -->
+      <!-- First-Run Setup Wizard Modal Overlay -->
       <views:FirstRunSetupOverlay Grid.Row="0" Grid.RowSpan="3" Panel.ZIndex="10" DataContext="{Binding FirstRun}" />
 
       <!-- System tray icon -->
       <tb:TaskbarIcon x:Name="TrayIcon"
                       IconSource="pack://application:,,,/Assets/MarinRGB.ico"
-                      ToolTipText="MarinRGB — Click to open"
+                      ToolTipText="MarinRGB"
                       NoLeftClickDelay="True"
                       TrayLeftMouseUp="TrayShowClick"
                       TrayMouseDoubleClick="TrayShowClick">
@@ -373,12 +327,12 @@
               </MenuItem.ItemContainerStyle>
             </MenuItem>
 
-            <MenuItem Header="Quick Presets"
+            <MenuItem Header="Quick Lighting Presets"
                       Style="{StaticResource DarkMenuItem}"
                       ItemsSource="{Binding Library.Presets}">
               <MenuItem.Resources>
                 <DataTemplate DataType="{x:Type models:LightingPreset}">
-                  <Border Width="12" Height="12" CornerRadius="{StaticResource RadiusSmall}"
+                  <Border Width="12" Height="12" CornerRadius="3"
                           Background="{Binding Converter={StaticResource PresetToBrush}}"
                           BorderBrush="{StaticResource BorderStrongBrush}"
                           BorderThickness="{StaticResource Hairline}" />
@@ -421,13 +375,13 @@
               </MenuItem.Icon>
             </MenuItem>
 
-            <MenuItem Header="Write All to ROM"
+            <MenuItem Header="Save All to Device Memory"
                       Style="{StaticResource DarkMenuItem}"
                       Command="{Binding WriteAllToRomFromTrayCommand}">
               <MenuItem.Icon>
                 <Path Width="14" Height="14" Stretch="Uniform"
                       Data="{StaticResource IconTrayRom}"
-                      Fill="{StaticResource RomGoldBrush}" />
+                      Fill="{StaticResource AccentBrush}" />
               </MenuItem.Icon>
             </MenuItem>
 

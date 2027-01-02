@@ -1,7 +1,7 @@
 <Project Sdk="WixToolset.Sdk/6.0.2">
   <PropertyGroup>
     <MarinRgbVersion Condition="'$(MarinRgbVersion)' == ''">$(VersionPrefix)</MarinRgbVersion>
-    <MarinRgbVersion Condition="'$(MarinRgbVersion)' == ''">1.0.8</MarinRgbVersion>
+    <MarinRgbVersion Condition="'$(MarinRgbVersion)' == ''">1.1.0</MarinRgbVersion>
     <OutputName>MarinRGB-$(MarinRgbVersion)-x64</OutputName>
     <InstallerPlatform>x64</InstallerPlatform>
     <StageDir Condition="'$(StageDir)' == ''">$(MSBuildThisFileDirectory)..\..\dist\stage</StageDir>

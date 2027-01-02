@@ -140,7 +140,7 @@ public sealed partial class DiagnosticsViewModel : ObservableObject
     [ObservableProperty] private string _serviceActionText = "Start Service";
 
     [ObservableProperty] private bool _isHighPriorityEnabled;
-    [ObservableProperty] private string _highPriorityButtonText = "Enable High Priority (No UAC)";
+    [ObservableProperty] private string _highPriorityButtonText = "Enable High Priority";
     [ObservableProperty] private string _highPrioritySummary = string.Empty;
 
     [ObservableProperty] private int _runningConflictCount;
@@ -151,6 +151,7 @@ public sealed partial class DiagnosticsViewModel : ObservableObject
 
     [ObservableProperty] private bool _startWithWindows;
     [ObservableProperty] private bool _minimizeToTray;
+    [ObservableProperty] private bool _showHints;
     [ObservableProperty] private string _statusNotice = string.Empty;
     [ObservableProperty] private bool _isBusy;
 
@@ -162,6 +163,7 @@ public sealed partial class DiagnosticsViewModel : ObservableObject
         _settings = settings;
         _minimizeToTray = settings.MinimizeToTray;
         _startWithWindows = settings.StartWithWindows;
+        _showHints = settings.ShowHints;
 
         LoadModules();
         _ = RefreshSystemChecksAsync();
@@ -258,10 +260,10 @@ public sealed partial class DiagnosticsViewModel : ObservableObject
 
             StartWithWindows = result.autoStart;
             IsHighPriorityEnabled = result.highPriority;
-            HighPriorityButtonText = IsHighPriorityEnabled ? "Remove High Priority" : "Enable High Priority (No UAC)";
+            HighPriorityButtonText = IsHighPriorityEnabled ? "Remove High Priority" : "Enable High Priority";
             HighPrioritySummary = IsHighPriorityEnabled
-                ? "High Priority active — launches elevated with zero UAC prompts."
-                : "Enable High Priority once for UAC-free elevation & full fan control.";
+                ? "High Priority active: launches elevated without UAC prompts."
+                : "Enable High Priority once for elevated fan control at launch.";
         }
         finally
         {
@@ -275,8 +277,8 @@ public sealed partial class DiagnosticsViewModel : ObservableObject
         RunningConflictCount = running;
         HasRunningConflicts = running > 0;
         ConflictsSummaryText = running == 0
-            ? "All clear — no conflicting RGB or fan services running."
-            : $"{running} vendor service(s) running that may fight MarinRGB for hardware access.";
+            ? "No conflicting RGB or fan services running."
+            : $"{running} vendor service(s) running that may override MarinRGB.";
     }
 
     [RelayCommand]
@@ -426,5 +428,17 @@ public sealed partial class DiagnosticsViewModel : ObservableObject
     {
         _settings.MinimizeToTray = value;
         _comp.ProfileStore.SaveSettings(_settings);
+    }
+
+    partial void OnShowHintsChanged(bool value)
+    {
+        _settings.ShowHints = value;
+        _comp.ProfileStore.SaveSettings(_settings);
+        if (System.Windows.Application.Current is not null)
+        {
+            System.Windows.Application.Current.Resources["HelpHintVisibility"] = value
+                ? System.Windows.Visibility.Visible
+                : System.Windows.Visibility.Collapsed;
+        }
     }
 }

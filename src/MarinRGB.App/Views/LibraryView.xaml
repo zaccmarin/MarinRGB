@@ -1,14 +1,16 @@
 <UserControl x:Class="MarinRGB.App.Views.LibraryView"
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:controls="clr-namespace:MarinRGB.App.Controls"
              xmlns:models="clr-namespace:MarinRGB.Abstractions.Models;assembly=MarinRGB.Abstractions"
              xmlns:vm="clr-namespace:MarinRGB.App.ViewModels">
-  <Grid>
+  <Grid Background="{StaticResource CanvasBrush}">
     <Grid.RowDefinitions>
       <RowDefinition Height="Auto" />
       <RowDefinition Height="*" />
     </Grid.RowDefinitions>
 
+    <!-- Compact Header Toolbar -->
     <Border Grid.Row="0" Style="{StaticResource ViewHeaderBar}">
       <Grid>
         <Grid.ColumnDefinitions>
@@ -16,25 +18,27 @@
           <ColumnDefinition Width="Auto" />
           <ColumnDefinition Width="Auto" />
         </Grid.ColumnDefinitions>
-        <TextBlock Grid.Column="0" Text="LIBRARY &amp; PROFILES" Style="{StaticResource ViewTitleText}" />
-        <Button Grid.Column="1" Content="Import JSON" Style="{StaticResource CompactButton}" Command="{Binding ImportProfileCommand}" Margin="{StaticResource GapRightSm}" />
-        <Button Grid.Column="2" Content="Export Active JSON" Style="{StaticResource CompactButton}" Command="{Binding ExportProfileCommand}" />
+        <TextBlock Grid.Column="0" Text="Library" Style="{StaticResource ViewTitleText}" />
+        <Button Grid.Column="1" Content="Import JSON" Style="{StaticResource CompactButton}"
+                Command="{Binding ImportProfileCommand}" VerticalAlignment="Center" Margin="0,0,8,0" />
+        <Button Grid.Column="2" Content="Export active profile" Style="{StaticResource CompactButton}"
+                Command="{Binding ExportProfileCommand}" VerticalAlignment="Center" />
       </Grid>
     </Border>
 
-    <ScrollViewer Grid.Row="1" Background="{StaticResource CanvasBrush}" VerticalScrollBarVisibility="Auto">
-      <StackPanel Margin="{StaticResource PadLg}">
+    <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto">
+      <StackPanel Margin="{StaticResource PadPage}">
 
-        <!-- SAVED RIG PROFILES -->
-        <TextBlock Text="SAVED RIG PROFILES (LIGHTING + COOLING)" Style="{StaticResource SectionLabelText}" Margin="{StaticResource GapBottomXs}" />
-        <Border Background="{StaticResource PanelBrush}"
-                BorderBrush="{StaticResource BorderBrush}"
-                BorderThickness="{StaticResource Hairline}"
-                CornerRadius="{StaticResource RadiusCard}"
-                Padding="{StaticResource PadCard}"
-                Margin="{StaticResource GapBottomLg}">
+        <!-- SAVED PC PROFILES -->
+        <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
+          <TextBlock Text="Profiles" Style="{StaticResource SectionLabelText}" Margin="0,0,6,0" />
+          <controls:HelpHint Title="Saved profiles"
+                             Summary="Stores lighting effects, device and zone settings, and cooling preferences together." />
+        </StackPanel>
+
+        <Border Style="{StaticResource SurfaceCard}" Margin="0,0,0,18">
           <StackPanel>
-            <Grid Margin="{StaticResource GapBottomMd}">
+            <Grid Margin="0,0,0,12">
               <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="260" />
                 <ColumnDefinition Width="Auto" />
@@ -42,17 +46,18 @@
                 <ColumnDefinition Width="*" />
               </Grid.ColumnDefinitions>
               <TextBox Grid.Column="0"
-                       Tag="New profile name..."
+                       Tag="New profile name"
                        AutomationProperties.Name="New Profile Name"
                        Text="{Binding NewProfileName, UpdateSourceTrigger=PropertyChanged}"
-                       Margin="{StaticResource GapRightSm}" />
+                       Margin="0,0,8,0" />
               <Button Grid.Column="1"
-                      Content="Save as New Profile"
-                      Style="{StaticResource AccentButton}"
+                      Content="Save as new"
+                      Style="{StaticResource CompactAccentButton}"
                       Command="{Binding CreateProfileCommand}"
-                      Margin="{StaticResource GapRightSm}" />
+                      Margin="0,0,8,0" />
               <Button Grid.Column="2"
-                      Content="Update Active"
+                      Content="Update active"
+                      Style="{StaticResource CompactButton}"
                       Command="{Binding SaveActiveProfileCommand}" />
             </Grid>
 
@@ -62,13 +67,13 @@
               </ItemsControl.ItemsPanel>
               <ItemsControl.ItemTemplate>
                 <DataTemplate DataType="{x:Type vm:SavedProfileRowViewModel}">
-                  <Border BorderThickness="{StaticResource Hairline}"
+                  <Border BorderThickness="1"
                           CornerRadius="{StaticResource RadiusTight}"
-                          Padding="{StaticResource PadRow}"
-                          Margin="{StaticResource TileMargin}">
+                          Padding="10,7"
+                          Margin="0,0,8,8">
                     <Border.Style>
                       <Style TargetType="Border">
-                        <Setter Property="Background" Value="{StaticResource CanvasBrush}" />
+                        <Setter Property="Background" Value="{StaticResource InsetBrush}" />
                         <Setter Property="BorderBrush" Value="{StaticResource BorderBrush}" />
                         <Style.Triggers>
                           <DataTrigger Binding="{Binding IsActive}" Value="True">
@@ -79,14 +84,16 @@
                       </Style>
                     </Border.Style>
                     <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                      <Ellipse Style="{StaticResource StatusDot}"
-                               Fill="{StaticResource AccentBrush}"
-                               Visibility="{Binding IsActive, Converter={StaticResource BoolToVis}}" />
-                      <TextBlock Text="{Binding Name}" FontWeight="SemiBold" Margin="{StaticResource GapRightMd}" />
+                      <Border Background="{StaticResource AccentSubtleBrush}" BorderBrush="{StaticResource AccentBrush}"
+                              BorderThickness="1" CornerRadius="{StaticResource RadiusSmall}" Padding="6,1" Margin="0,0,8,0"
+                              Visibility="{Binding IsActive, Converter={StaticResource BoolToVis}}">
+                        <TextBlock Text="Active" FontSize="11" FontWeight="SemiBold" Foreground="{StaticResource AccentTextBrush}" />
+                      </Border>
+                      <TextBlock Text="{Binding Name}" FontWeight="SemiBold" FontSize="13.5" Margin="0,0,12,0" />
                       <Button Content="Load" Style="{StaticResource CompactButton}"
                               Command="{Binding DataContext.LoadProfileCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
                               CommandParameter="{Binding Name}"
-                              Margin="{StaticResource GapRightXs}" />
+                              Margin="0,0,6,0" />
                       <Button Content="Delete" Style="{StaticResource DangerButton}"
                               IsEnabled="{Binding CanDelete}"
                               Command="{Binding DataContext.DeleteProfileCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
@@ -100,16 +107,9 @@
         </Border>
 
         <!-- LIGHTING PRESETS GRID -->
-        <Grid Margin="{StaticResource GapBottomXs}">
-          <Grid.ColumnDefinitions>
-            <ColumnDefinition Width="*" />
-            <ColumnDefinition Width="Auto" />
-          </Grid.ColumnDefinitions>
-          <TextBlock Grid.Column="0" Text="LOCAL LIGHTING PRESETS" Style="{StaticResource SectionLabelText}" />
-          <TextBlock Grid.Column="1" Text="Apply = live software stream  ·  Write ROM = onboard flash memory" Style="{StaticResource MutedText}" />
-        </Grid>
+        <TextBlock Text="Lighting presets" Style="{StaticResource SectionLabelText}" Margin="0,0,0,8" />
 
-        <ItemsControl ItemsSource="{Binding Presets}">
+        <ItemsControl ItemsSource="{Binding Presets}" Margin="-5,0,-5,0">
           <ItemsControl.ItemsPanel>
             <ItemsPanelTemplate><UniformGrid Columns="4" /></ItemsPanelTemplate>
           </ItemsControl.ItemsPanel>
@@ -117,41 +117,57 @@
             <DataTemplate DataType="{x:Type models:LightingPreset}">
               <Border Background="{StaticResource PanelBrush}"
                       BorderBrush="{StaticResource BorderBrush}"
-                      BorderThickness="{StaticResource Hairline}"
+                      BorderThickness="1"
                       CornerRadius="{StaticResource RadiusCard}"
-                      Margin="{StaticResource GridCellMargin}">
-                <StackPanel>
-                  <Border Height="54"
+                      Margin="5">
+                <Grid>
+                  <Grid.RowDefinitions>
+                    <RowDefinition Height="42" />
+                    <RowDefinition Height="Auto" />
+                  </Grid.RowDefinitions>
+
+                  <Border Grid.Row="0"
                           CornerRadius="{StaticResource RadiusCardTop}"
                           Background="{Binding Converter={StaticResource PresetToBrush}}" />
-                  <Border Padding="{StaticResource PadMd}">
-                    <StackPanel>
-                      <TextBlock Text="{Binding Name}" FontWeight="SemiBold" FontSize="{StaticResource FontSizeSubheading}" TextTrimming="CharacterEllipsis" Margin="{StaticResource GapBottomXs}" />
-                      <StackPanel Orientation="Horizontal" Margin="{StaticResource GapBottomMd}">
-                        <TextBlock Text="{Binding Mode, Converter={StaticResource FriendlyName}}" Style="{StaticResource SecondaryText}" Margin="{StaticResource GapRightSm}" />
-                        <TextBlock Text="{Binding PrimaryColorHex}" Style="{StaticResource MonoSmallText}" Margin="{StaticResource GapRightSm}" />
+
+                  <StackPanel Grid.Row="1" Margin="11,10">
+                    <Grid Margin="0,0,0,10">
+                      <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                      </Grid.ColumnDefinitions>
+                      <TextBlock Grid.Column="0" Text="{Binding Name}" FontWeight="SemiBold" FontSize="13.5"
+                                 TextTrimming="CharacterEllipsis" Margin="0,0,6,0" />
+                      <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                        <TextBlock Text="{Binding Mode, Converter={StaticResource FriendlyName}}" Style="{StaticResource MutedText}" Margin="0,0,6,0" />
                         <TextBlock Text="{Binding Brightness, Converter={StaticResource PercentFormat}}" Style="{StaticResource MonoSmallText}" />
                       </StackPanel>
-                      <UniformGrid Rows="1" Columns="2">
-                        <Button Content="Apply" Style="{StaticResource CompactButton}"
-                                Margin="{StaticResource GapRightXs}"
-                                Command="{Binding DataContext.ApplyPresetCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
-                                CommandParameter="{Binding}"
-                                ToolTip="Apply live across all synced devices" />
-                        <Button Content="Write ROM" Style="{StaticResource CompactRomButton}"
-                                Command="{Binding DataContext.ApplyPresetAndSaveRomCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
-                                CommandParameter="{Binding}"
-                                ToolTip="Apply and flash static fallback color into onboard hardware memory" />
-                      </UniformGrid>
-                    </StackPanel>
-                  </Border>
-                </StackPanel>
+                    </Grid>
+
+                    <UniformGrid Rows="1" Columns="2">
+                      <Button Content="Apply" Style="{StaticResource CompactAccentButton}"
+                              Padding="6,4" FontSize="11.5"
+                              Margin="0,0,4,0"
+                              Command="{Binding DataContext.ApplyPresetCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                              CommandParameter="{Binding}"
+                              ToolTip="Apply to PC" />
+                      <Button Content="Save to Device" Style="{StaticResource CompactRomButton}"
+                              Padding="6,4" FontSize="11.5"
+                              Margin="4,0,0,0"
+                              Command="{Binding DataContext.ApplyPresetAndSaveRomCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                              CommandParameter="{Binding}"
+                              ToolTip="Apply and save static colour to onboard memory" />
+                    </UniformGrid>
+                  </StackPanel>
+                </Grid>
               </Border>
             </DataTemplate>
           </ItemsControl.ItemTemplate>
         </ItemsControl>
 
-        <TextBlock Text="{Binding StatusNotice}" Style="{StaticResource SecondaryText}" Margin="{StaticResource GapTopMd}" />
+        <TextBlock Text="{Binding StatusNotice}" Style="{StaticResource SecondaryText}"
+                   Visibility="{Binding StatusNotice, Converter={StaticResource NotEmptyToVis}}"
+                   Margin="0,12,0,0" />
       </StackPanel>
     </ScrollViewer>
   </Grid>

@@ -97,18 +97,23 @@ public sealed class FriendlyModeNameConverter : IValueConverter
     {
         LightingMode.Static => "Static",
         LightingMode.Breathing => "Breathing",
-        LightingMode.TempReactive => "Temp Reactive",
-        LightingMode.SmoothGradient => "Smooth Gradient",
+        LightingMode.TempReactive => "Temperature",
+        LightingMode.SmoothGradient => "Gradient",
         LightingMode.Rainbow => "Rainbow",
         LightingMode.Off => "Off",
-        FanControlMode.Curve => "Curve",
-        FanControlMode.Fixed => "Fixed %",
+        FanControlMode.Curve => "Fan curve",
+        FanControlMode.Fixed => "Fixed speed",
         FanControlMode.BiosAuto => "BIOS Auto",
-        ModuleLifecycleMode.RuntimeToggleable => "Live Toggle",
-        ModuleLifecycleMode.RestartRequired => "Requires Restart",
+        CoolingPresetMode.Quiet => "Quiet",
+        CoolingPresetMode.Balanced => "Balanced",
+        CoolingPresetMode.Performance => "Performance",
+        CoolingPresetMode.Custom => "Custom",
+        CoolingPresetMode.BiosAuto => "BIOS Auto",
+        ModuleLifecycleMode.RuntimeToggleable => "Live toggle",
+        ModuleLifecycleMode.RestartRequired => "Requires restart",
         ModuleLoadStatus.Loaded => "Loaded",
         ModuleLoadStatus.SkippedDisabled => "Disabled",
-        ModuleLoadStatus.SkippedIncompatibleAbi => "Incompatible ABI",
+        ModuleLoadStatus.SkippedIncompatibleAbi => "Incompatible",
         ModuleLoadStatus.Failed => "Error",
         _ => value?.ToString() ?? string.Empty
     };
@@ -158,7 +163,12 @@ public sealed class BoolToVisibilityConverter : IValueConverter
 public sealed class StringNotEmptyToVisibilityConverter : IValueConverter
 {
     public object Convert(object? value, Type targetType, object? parameter, CultureInfo culture)
-        => string.IsNullOrWhiteSpace(value as string) ? Visibility.Collapsed : Visibility.Visible;
+    {
+        var hasText = !string.IsNullOrWhiteSpace(value as string);
+        var invert = parameter is string p && p.Equals("invert", StringComparison.OrdinalIgnoreCase);
+        if (invert) hasText = !hasText;
+        return hasText ? Visibility.Visible : Visibility.Collapsed;
+    }
 
     public object ConvertBack(object? value, Type targetType, object? parameter, CultureInfo culture)
         => Binding.DoNothing;

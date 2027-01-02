@@ -116,9 +116,9 @@ public sealed class FanCurveCanvas : FrameworkElement
 
     private void CacheResources()
     {
-        _bgBrush = Res("CanvasBrush", Brushes.Black);
+        _bgBrush = Res("InsetBrush", Brushes.Black);
         var border = Res("BorderBrush", Brushes.Gray);
-        _mutedBrush = Res("TextMutedBrush", Brushes.Gray);
+        _mutedBrush = Res("TextSecondaryBrush", Brushes.Gray);
         _accentBrush = Res("AccentBrush", Brushes.Gold);
         _accentSubtleBrush = Res("AccentSubtleBrush", Brushes.DarkGoldenrod);
         _safetyBandBrush = Res("CurveSafetyBandBrush", Brushes.Transparent);

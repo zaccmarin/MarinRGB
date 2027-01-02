@@ -5,6 +5,7 @@ using CommunityToolkit.Mvvm.Input;
 using MarinRGB.Abstractions.Contracts;
 using MarinRGB.Abstractions.Models;
 using MarinRGB.App.Bootstrap;
+using MarinRGB.App.Converters;
 using MarinRGB.Core.Cooling;
 
 namespace MarinRGB.App.ViewModels;
@@ -90,7 +91,9 @@ public sealed record SensorChoice(string SensorId, string Label)
 public sealed partial class CoolingViewModel : ObservableObject
 {
     private readonly CompositionResult _comp;
+    private readonly AppSettings _settings;
     private readonly Action _saveProfile;
+    private readonly Dictionary<string, double> _recommendedFloors = new(StringComparer.OrdinalIgnoreCase);
     private AppProfile _profile;
     private bool _loadingEditor;
 
@@ -108,12 +111,18 @@ public sealed partial class CoolingViewModel : ObservableObject
     [ObservableProperty] private bool _showUnusedHeaders;
     [ObservableProperty] private bool _hasVisibleHeaders;
 
+    [ObservableProperty] private bool _isAdvancedMode;
+    [ObservableProperty] private CoolingPresetMode _activePreset = CoolingPresetMode.Balanced;
+    [ObservableProperty] private string _activePresetDescription = CoolingPresetBuilder.DescribePreset(CoolingPresetMode.Balanced);
+    [ObservableProperty] private string _activeFansSummaryText = "Waiting for fan sensors...";
+    [ObservableProperty] private string _presetStatusNotice = string.Empty;
+
     [ObservableProperty] private string _cpuTempText = "-- °C";
-    [ObservableProperty] private string _cpuLoadText = "-- %";
+    [ObservableProperty] private string _cpuLoadText = "-- % load";
     [ObservableProperty] private IReadOnlyList<double> _cpuSparkline = Array.Empty<double>();
     [ObservableProperty] private string _gpuTempText = "-- °C";
-    [ObservableProperty] private string _gpuHotspotText = "-- °C";
-    [ObservableProperty] private string _gpuLoadText = "-- %";
+    [ObservableProperty] private string _gpuHotspotText = string.Empty;
+    [ObservableProperty] private string _gpuLoadText = "-- % load";
     [ObservableProperty] private IReadOnlyList<double> _gpuSparkline = Array.Empty<double>();
     [ObservableProperty] private string _mbTempText = "-- °C";
 
@@ -134,18 +143,37 @@ public sealed partial class CoolingViewModel : ObservableObject
     [ObservableProperty] private bool _isFixedMode;
     [ObservableProperty] private bool _hasSelectedHeader;
 
-    public CoolingViewModel(CompositionResult comp, AppProfile profile, Action saveProfile)
+    public string ActivePresetLabel => FriendlyModeNameConverter.Format(ActivePreset);
+    public string ModeToggleLabel => IsAdvancedMode ? "Simple Mode" : "Advanced Mode";
+    public string PageSubtitle => IsAdvancedMode
+        ? "Per-header fan curves and sensor bindings"
+        : string.Empty;
+
+    public bool IsQuietPreset => ActivePreset == CoolingPresetMode.Quiet;
+    public bool IsBalancedPreset => ActivePreset == CoolingPresetMode.Balanced;
+    public bool IsPerformancePreset => ActivePreset == CoolingPresetMode.Performance;
+    public bool IsCustomPreset => ActivePreset == CoolingPresetMode.Custom;
+    public bool IsBiosAutoPreset => ActivePreset == CoolingPresetMode.BiosAuto;
+
+    public CoolingViewModel(CompositionResult comp, AppProfile profile, AppSettings settings, Action saveProfile)
     {
         _comp = comp;
         _profile = profile;
+        _settings = settings;
         _saveProfile = saveProfile;
+        _isAdvancedMode = settings.PreferAdvancedCooling;
         NeedsElevation = !ProcessPrivilege.IsProcessElevated();
         SensorChoices.Add(new SensorChoice(CoolingEngine.VirtualMaxCpuGpuId, "Max (CPU, GPU)"));
+
+        ActivePreset = CoolingPresetBuilder.InferPresetMode(profile);
+        ActivePresetDescription = CoolingPresetBuilder.DescribePreset(ActivePreset);
     }
 
     public void AttachProfile(AppProfile profile)
     {
         _profile = profile;
+        ActivePreset = CoolingPresetBuilder.InferPresetMode(profile);
+        ActivePresetDescription = CoolingPresetBuilder.DescribePreset(ActivePreset);
         _comp.CoolingEngine.ApplyConfigs(_profile.FanCurves);
 
         foreach (var row in Headers)
@@ -165,13 +193,14 @@ public sealed partial class CoolingViewModel : ObservableObject
             }
         }
 
+        UpdateActiveFansSummary();
         LoadSelectedIntoEditor();
     }
 
     public void UpdateTelemetry(TelemetrySnapshot snap)
     {
         IsAvailable = _comp.CoolingEngine.IsFanControlAvailable;
-        StatusBanner = IsAvailable ? string.Empty : _comp.CoolingEngine.FanStatusMessage ?? "Cooling unavailable.";
+        StatusBanner = IsAvailable ? string.Empty : _comp.CoolingEngine.FanStatusMessage ?? "Fan control is currently unavailable.";
 
         if (!snap.IsAvailable) return;
 
@@ -183,7 +212,7 @@ public sealed partial class CoolingViewModel : ObservableObject
             }
         }
 
-        // Update top telemetry strip
+        // Update telemetry readouts
         var cpu = snap.TemperatureSensors.FirstOrDefault(s => s.Group == "CPU");
         if (cpu is not null)
         {
@@ -208,7 +237,7 @@ public sealed partial class CoolingViewModel : ObservableObject
         }
         if (gpuHot is not null)
         {
-            GpuHotspotText = $"Hot {gpuHot.CurrentTempC:0.0}°C";
+            GpuHotspotText = $"Hotspot {gpuHot.CurrentTempC:0.0}°C";
         }
         if (snap.LoadsPercent.TryGetValue("gpu:total", out var gpuLoad))
         {
@@ -227,6 +256,8 @@ public sealed partial class CoolingViewModel : ObservableObject
 
         foreach (var ch in snap.FanChannels)
         {
+            _recommendedFloors[ch.ControlId] = ch.RecommendedMinFloorPercent;
+
             var row = Headers.FirstOrDefault(h => h.ControlId.Equals(ch.ControlId, StringComparison.OrdinalIgnoreCase));
             if (!_profile.FanCurves.TryGetValue(ch.ControlId, out var cfg))
             {
@@ -241,6 +272,12 @@ public sealed partial class CoolingViewModel : ObservableObject
                     SensorId = defaultSensorId,
                     MinSafetyFloorPercent = ch.RecommendedMinFloorPercent
                 };
+
+                if (ActivePreset is CoolingPresetMode.Quiet or CoolingPresetMode.Balanced or CoolingPresetMode.Performance or CoolingPresetMode.BiosAuto)
+                {
+                    CoolingPresetBuilder.ApplyPreset(cfg, ActivePreset, ch.RecommendedMinFloorPercent);
+                }
+
                 _profile.FanCurves[ch.ControlId] = cfg;
                 profileChanged = true;
             }
@@ -257,8 +294,10 @@ public sealed partial class CoolingViewModel : ObservableObject
                         fc.Mode = on ? (fc.Mode == FanControlMode.BiosAuto ? FanControlMode.Curve : fc.Mode) : FanControlMode.BiosAuto;
                         item.Mode = fc.Mode;
                         item.IsBiosAuto = !on;
+                        MarkPresetCustom();
                         _comp.CoolingEngine.UpdateSingleConfig(fc);
                         _saveProfile();
+                        UpdateActiveFansSummary();
                         if (ReferenceEquals(SelectedHeader, item))
                         {
                             LoadSelectedIntoEditor();
@@ -282,8 +321,8 @@ public sealed partial class CoolingViewModel : ObservableObject
             _comp.CoolingEngine.ApplyConfigs(_profile.FanCurves);
         }
 
-        // Rebuild visible active headers FIRST so initial selection always picks the first real active fan.
         RebuildVisibleHeaders();
+        UpdateActiveFansSummary();
 
         if (SelectedHeader is null)
         {
@@ -302,6 +341,118 @@ public sealed partial class CoolingViewModel : ObservableObject
             EditorTargetDuty = SelectedHeader.DisplayedDutyPercent;
             EditorLiveTempC = SelectedHeader.SourceTempC;
         }
+    }
+
+    private void UpdateActiveFansSummary()
+    {
+        var activeCount = Headers.Count(h => h.CurrentRpm > 0);
+        if (Headers.Count == 0)
+        {
+            ActiveFansSummaryText = IsAvailable
+                ? "No motherboard fan headers reported yet."
+                : "Enable fan control to adjust speeds automatically.";
+            return;
+        }
+
+        var controlled = Headers.Count(h => !h.IsBiosAuto && (h.CurrentRpm > 0 || activeCount == 0));
+        var displayCount = activeCount > 0 ? activeCount : Headers.Count;
+        ActiveFansSummaryText = ActivePreset == CoolingPresetMode.BiosAuto
+            ? $"{displayCount} fan headers on motherboard BIOS Auto"
+            : $"{controlled}/{displayCount} fan headers active · Minimum safety floors enforced";
+    }
+
+    [RelayCommand]
+    private void ToggleAdvancedMode()
+    {
+        IsAdvancedMode = !IsAdvancedMode;
+    }
+
+    [RelayCommand]
+    private void OpenHeaderInAdvanced(FanHeaderRowViewModel? header)
+    {
+        if (header is not null)
+        {
+            SelectedHeader = header;
+        }
+        IsAdvancedMode = true;
+    }
+
+    [RelayCommand]
+    private void SelectCoolingPreset(string? presetName)
+    {
+        if (!Enum.TryParse<CoolingPresetMode>(presetName, ignoreCase: true, out var preset))
+        {
+            return;
+        }
+
+        if (preset == CoolingPresetMode.Custom)
+        {
+            ActivePreset = CoolingPresetMode.Custom;
+            _profile.CoolingPreset = CoolingPresetMode.Custom;
+            _saveProfile();
+            IsAdvancedMode = true;
+            PresetStatusNotice = "Switched to Advanced Mode for per-fan custom curves.";
+            return;
+        }
+
+        ApplyPresetToAllHeaders(preset);
+    }
+
+    private void ApplyPresetToAllHeaders(CoolingPresetMode preset)
+    {
+        foreach (var cfg in _profile.FanCurves.Values)
+        {
+            _recommendedFloors.TryGetValue(cfg.ControlId, out var recFloor);
+            CoolingPresetBuilder.ApplyPreset(cfg, preset, recFloor > 0 ? recFloor : null);
+        }
+
+        foreach (var row in Headers)
+        {
+            if (_profile.FanCurves.TryGetValue(row.ControlId, out var cfg))
+            {
+                row.Mode = !cfg.Enabled ? FanControlMode.BiosAuto : cfg.Mode;
+                row.IsBiosAuto = !cfg.Enabled || cfg.Mode == FanControlMode.BiosAuto;
+                row.SetEnabledSilent(!row.IsBiosAuto);
+            }
+        }
+
+        ActivePreset = preset;
+        _profile.CoolingPreset = preset;
+        _comp.CoolingEngine.ApplyConfigs(_profile.FanCurves);
+        _saveProfile();
+        LoadSelectedIntoEditor();
+        UpdateActiveFansSummary();
+
+        var fanCount = Headers.Count(h => h.CurrentRpm > 0);
+        var countText = fanCount > 0 ? $" across {fanCount} active fan(s)" : string.Empty;
+        PresetStatusNotice = $"{ActivePresetLabel} cooling applied{countText}.";
+    }
+
+    private void MarkPresetCustom()
+    {
+        if (ActivePreset == CoolingPresetMode.Custom) return;
+        ActivePreset = CoolingPresetMode.Custom;
+        _profile.CoolingPreset = CoolingPresetMode.Custom;
+    }
+
+    partial void OnIsAdvancedModeChanged(bool value)
+    {
+        OnPropertyChanged(nameof(ModeToggleLabel));
+        OnPropertyChanged(nameof(PageSubtitle));
+        _settings.PreferAdvancedCooling = value;
+        _comp.ProfileStore.SaveSettings(_settings);
+    }
+
+    partial void OnActivePresetChanged(CoolingPresetMode value)
+    {
+        ActivePresetDescription = CoolingPresetBuilder.DescribePreset(value);
+        OnPropertyChanged(nameof(ActivePresetLabel));
+        OnPropertyChanged(nameof(IsQuietPreset));
+        OnPropertyChanged(nameof(IsBalancedPreset));
+        OnPropertyChanged(nameof(IsPerformancePreset));
+        OnPropertyChanged(nameof(IsCustomPreset));
+        OnPropertyChanged(nameof(IsBiosAutoPreset));
+        UpdateActiveFansSummary();
     }
 
     private static string PickDefaultSensorForHeader(
@@ -330,7 +481,7 @@ public sealed partial class CoolingViewModel : ObservableObject
     {
         if (sensorId.Equals(CoolingEngine.VirtualMaxCpuGpuId, StringComparison.OrdinalIgnoreCase))
         {
-            return "Max(CPU,GPU)";
+            return "Max (CPU, GPU)";
         }
 
         var sensor = snap.TemperatureSensors.FirstOrDefault(s => s.SensorId.Equals(sensorId, StringComparison.OrdinalIgnoreCase));
@@ -339,8 +490,8 @@ public sealed partial class CoolingViewModel : ObservableObject
             return sensor.Group switch
             {
                 "CPU" => "CPU",
-                "GPU" => sensor.DisplayName.Contains("Hot", StringComparison.OrdinalIgnoreCase) ? "GPU Hot" : "GPU",
-                "Motherboard" => "MB",
+                "GPU" => sensor.DisplayName.Contains("Hot", StringComparison.OrdinalIgnoreCase) ? "GPU Hotspot" : "GPU",
+                "Motherboard" => "Motherboard",
                 _ => sensor.DisplayName
             };
         }
@@ -384,6 +535,7 @@ public sealed partial class CoolingViewModel : ObservableObject
         if (_loadingEditor || SelectedHeader is null) return;
         if (!_profile.FanCurves.TryGetValue(SelectedHeader.ControlId, out var cfg)) return;
         cfg.Points = EditorPoints.OrderBy(p => p.TempC).ToList();
+        MarkPresetCustom();
         _comp.CoolingEngine.UpdateSingleConfig(cfg);
         _saveProfile();
     }
@@ -411,8 +563,10 @@ public sealed partial class CoolingViewModel : ObservableObject
         SelectedHeader.Mode = FanControlMode.BiosAuto;
         SelectedHeader.IsBiosAuto = true;
         SelectedHeader.SetEnabledSilent(false);
+        MarkPresetCustom();
         _comp.CoolingEngine.UpdateSingleConfig(cfg);
         _saveProfile();
+        UpdateActiveFansSummary();
         LoadSelectedIntoEditor();
     }
 
@@ -430,9 +584,13 @@ public sealed partial class CoolingViewModel : ObservableObject
             row.IsBiosAuto = true;
             row.SetEnabledSilent(false);
         }
+        ActivePreset = CoolingPresetMode.BiosAuto;
+        _profile.CoolingPreset = CoolingPresetMode.BiosAuto;
         _comp.CoolingEngine.RestoreAllToBiosAuto();
         _saveProfile();
+        UpdateActiveFansSummary();
         LoadSelectedIntoEditor();
+        PresetStatusNotice = "Restored all fan headers to motherboard BIOS automatic control.";
     }
 
     [RelayCommand]
@@ -503,8 +661,10 @@ public sealed partial class CoolingViewModel : ObservableObject
             SelectedHeader.Mode = value;
             SelectedHeader.IsBiosAuto = value == FanControlMode.BiosAuto;
             SelectedHeader.SetEnabledSilent(cfg.Enabled);
+            MarkPresetCustom();
             _comp.CoolingEngine.UpdateSingleConfig(cfg);
             _saveProfile();
+            UpdateActiveFansSummary();
         }
     }
 
@@ -531,6 +691,7 @@ public sealed partial class CoolingViewModel : ObservableObject
         if (_profile.FanCurves.TryGetValue(SelectedHeader.ControlId, out var cfg))
         {
             mutator(cfg);
+            MarkPresetCustom();
             _comp.CoolingEngine.UpdateSingleConfig(cfg);
             _saveProfile();
         }
@@ -548,7 +709,7 @@ public sealed partial class CoolingViewModel : ObservableObject
         _loadingEditor = true;
         HasSelectedHeader = true;
         EditorAlias = SelectedHeader.DisplayName;
-        EditorSubtitle = $"{SelectedHeader.HardwareName} · {SelectedHeader.ChipName}";
+        EditorSubtitle = $"Hardware header: {SelectedHeader.HardwareName} · {SelectedHeader.ChipName}";
         EditorMode = cfg.Mode;
         IsCurveMode = cfg.Mode == FanControlMode.Curve;
         IsFixedMode = cfg.Mode == FanControlMode.Fixed;

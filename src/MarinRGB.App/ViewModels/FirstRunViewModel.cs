@@ -127,21 +127,21 @@ public sealed partial class FirstRunViewModel : ObservableObject
     {
         var colorHex = (colorKeyOrHex ?? "red").Trim().ToLowerInvariant() switch
         {
-            "red" => "#E52521",
+            "red" => "#D93832",
             "gold" => "#D4A73A",
-            "cyan" => "#38BDF8",
+            "cyan" => "#5EA3E0",
             "white" => "#FFFFFF",
             var raw when RgbColor.TryParseHex(raw, out var parsed) => parsed.ToHex(),
-            _ => "#E52521"
+            _ => "#D93832"
         };
         ActiveTestColorHex = colorHex;
         _lighting.ApplyUniformColorAll(colorHex, brightnessPercent: 100);
-        if (string.Equals(colorHex, "#E52521", StringComparison.OrdinalIgnoreCase))
+        if (string.Equals(colorHex, "#D93832", StringComparison.OrdinalIgnoreCase))
         {
             HasAppliedRedTest = true;
             foreach (var item in DetectedDevices) item.Verified = true;
         }
-        StepStatusText = $"Sent Static {colorHex} (100%) to all {DetectedDevices.Count} detected device(s). Every device should now be the exact same color.";
+        StepStatusText = $"Sent Static {colorHex} at 100% brightness to all {DetectedDevices.Count} detected device(s). Every device should now match.";
     }
 
     [RelayCommand]

@@ -3,331 +3,637 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:controls="clr-namespace:MarinRGB.App.Controls"
              xmlns:vm="clr-namespace:MarinRGB.App.ViewModels">
-  <Grid>
+  <Grid Background="{StaticResource CanvasBrush}">
     <Grid.RowDefinitions>
-      <RowDefinition Height="Auto" />
       <RowDefinition Height="Auto" />
       <RowDefinition Height="*" />
     </Grid.RowDefinitions>
 
-    <!-- Header bar -->
+    <!-- Compact Header Bar -->
     <Border Grid.Row="0" Style="{StaticResource ViewHeaderBar}">
       <Grid>
         <Grid.ColumnDefinitions>
+          <ColumnDefinition Width="Auto" />
           <ColumnDefinition Width="*" />
           <ColumnDefinition Width="Auto" />
           <ColumnDefinition Width="Auto" />
           <ColumnDefinition Width="Auto" />
+          <ColumnDefinition Width="Auto" />
         </Grid.ColumnDefinitions>
-        <TextBlock Grid.Column="0" Text="FANS &amp; COOLING" Style="{StaticResource ViewTitleText}" />
-        <CheckBox Grid.Column="1" Content="Show unused (0 RPM)" Style="{StaticResource FlatCheckBox}"
-                  IsChecked="{Binding ShowUnusedHeaders, Mode=TwoWay}" Margin="{StaticResource GapRightMd}" />
-        <Button Grid.Column="2" Content="Enable High Priority (No UAC)"
+
+        <TextBlock Grid.Column="0" Text="Fans &amp; Cooling" Style="{StaticResource ViewTitleText}" Margin="0,0,12,0" />
+
+        <TextBlock Grid.Column="1" Text="{Binding PageSubtitle}" Style="{StaticResource MutedText}"
+                   Visibility="{Binding PageSubtitle, Converter={StaticResource NotEmptyToVis}}"
+                   VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+
+        <CheckBox Grid.Column="2" Content="Show 0 RPM headers" Style="{StaticResource FlatCheckBox}"
+                  IsChecked="{Binding ShowUnusedHeaders, Mode=TwoWay}"
+                  Visibility="{Binding IsAdvancedMode, Converter={StaticResource BoolToVis}}"
+                  VerticalAlignment="Center" Margin="0,0,12,0" />
+
+        <Button Grid.Column="3" Content="Enable fan control"
                 Command="{Binding EnableHighPriorityAndRelaunchCommand}"
                 Visibility="{Binding NeedsElevation, Converter={StaticResource BoolToVis}}"
-                Style="{StaticResource AccentButton}"
-                Margin="{StaticResource GapRightSm}" />
-        <Button Grid.Column="3" Content="Reset All to BIOS" Style="{StaticResource CompactButton}"
-                Command="{Binding RestoreAllToBiosAutoCommand}" />
+                Style="{StaticResource CompactAccentButton}"
+                VerticalAlignment="Center" Margin="0,0,8,0" />
+
+        <Button Grid.Column="4" Content="Reset all to BIOS" Style="{StaticResource CompactButton}"
+                Command="{Binding RestoreAllToBiosAutoCommand}"
+                ToolTip="Restore all fan headers to motherboard BIOS automatic control"
+                VerticalAlignment="Center" Margin="0,0,8,0" />
+
+        <Button Grid.Column="5" Command="{Binding ToggleAdvancedModeCommand}" VerticalAlignment="Center">
+          <Button.Style>
+            <Style TargetType="Button" BasedOn="{StaticResource CompactButton}">
+              <Style.Triggers>
+                <DataTrigger Binding="{Binding IsAdvancedMode}" Value="True">
+                  <Setter Property="BorderBrush" Value="{StaticResource AccentBrush}" />
+                  <Setter Property="Background" Value="{StaticResource AccentSubtleBrush}" />
+                  <Setter Property="Foreground" Value="{StaticResource AccentTextBrush}" />
+                </DataTrigger>
+              </Style.Triggers>
+            </Style>
+          </Button.Style>
+          <TextBlock Text="{Binding ModeToggleLabel}" FontWeight="SemiBold" />
+        </Button>
       </Grid>
     </Border>
 
-    <!-- Compact Top Telemetry Strip + Fault Banner -->
-    <StackPanel Grid.Row="1" Background="{StaticResource CanvasBrush}" Margin="{StaticResource PadLg}">
-      <UniformGrid Rows="1" Columns="3">
-        <Border Background="{StaticResource PanelBrush}" BorderBrush="{StaticResource BorderBrush}" BorderThickness="{StaticResource Hairline}"
-                CornerRadius="{StaticResource RadiusCard}" Padding="{StaticResource PadTelemetryCell}" Margin="{StaticResource GapRightSm}">
-          <Grid>
-            <Grid.ColumnDefinitions>
-              <ColumnDefinition Width="Auto" />
-              <ColumnDefinition Width="*" />
-            </Grid.ColumnDefinitions>
-            <StackPanel Grid.Column="0" Margin="{StaticResource GapRightMd}">
-              <TextBlock Text="CPU" Style="{StaticResource SectionLabelText}" />
-              <TextBlock Text="{Binding CpuTempText}" Style="{StaticResource MonoHeroText}" Foreground="{StaticResource RomGoldBrush}" />
-              <TextBlock Text="{Binding CpuLoadText}" Style="{StaticResource MonoSmallText}" />
-            </StackPanel>
-            <controls:SparklineControl Grid.Column="1" Height="40" Minimum="25" Maximum="95"
-                                       Values="{Binding CpuSparkline}"
-                                       Stroke="{StaticResource SparklineCpuBrush}"
-                                       Fill="{StaticResource CpuAreaFill}"
-                                       VerticalAlignment="Center" />
-          </Grid>
-        </Border>
+    <!-- ===================== BASIC MODE ===================== -->
+    <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto"
+                  Visibility="{Binding IsAdvancedMode, Converter={StaticResource BoolToVis}, ConverterParameter=invert}">
+      <StackPanel Margin="{StaticResource PadPage}">
 
-        <Border Background="{StaticResource PanelBrush}" BorderBrush="{StaticResource BorderBrush}" BorderThickness="{StaticResource Hairline}"
-                CornerRadius="{StaticResource RadiusCard}" Padding="{StaticResource PadTelemetryCell}" Margin="{StaticResource GapRightSm}">
-          <Grid>
-            <Grid.ColumnDefinitions>
-              <ColumnDefinition Width="Auto" />
-              <ColumnDefinition Width="*" />
-            </Grid.ColumnDefinitions>
-            <StackPanel Grid.Column="0" Margin="{StaticResource GapRightMd}">
-              <TextBlock Text="GPU" Style="{StaticResource SectionLabelText}" />
-              <TextBlock Text="{Binding GpuTempText}" Style="{StaticResource MonoHeroText}" Foreground="{StaticResource CoolCyanBrush}" />
-              <StackPanel Orientation="Horizontal">
-                <TextBlock Text="{Binding GpuHotspotText}" Style="{StaticResource MonoSmallText}" Margin="{StaticResource GapRightSm}" />
-                <TextBlock Text="{Binding GpuLoadText}" Style="{StaticResource MonoSmallText}" />
-              </StackPanel>
-            </StackPanel>
-            <controls:SparklineControl Grid.Column="1" Height="40" Minimum="25" Maximum="95"
-                                       Values="{Binding GpuSparkline}"
-                                       Stroke="{StaticResource SparklineGpuBrush}"
-                                       Fill="{StaticResource GpuAreaFill}"
-                                       VerticalAlignment="Center" />
-          </Grid>
-        </Border>
-
-        <Border Background="{StaticResource PanelBrush}" BorderBrush="{StaticResource BorderBrush}" BorderThickness="{StaticResource Hairline}"
-                CornerRadius="{StaticResource RadiusCard}" Padding="{StaticResource PadTelemetryCell}">
-          <StackPanel VerticalAlignment="Center">
-            <TextBlock Text="MOTHERBOARD" Style="{StaticResource SectionLabelText}" />
-            <TextBlock Text="{Binding MbTempText}" Style="{StaticResource MonoHeroText}" Foreground="{StaticResource StatusOkBrush}" />
-            <TextBlock Text="Super I/O Sensors" Style="{StaticResource MutedText}" />
-          </StackPanel>
-        </Border>
-      </UniformGrid>
-
-      <!-- Fault Banner (only visible if PawnIO missing / non-elevated) -->
-      <Border Background="{StaticResource StatusWarnSubtleBrush}"
-              BorderBrush="{StaticResource StatusWarnBrush}"
-              BorderThickness="{StaticResource Hairline}"
-              CornerRadius="{StaticResource RadiusCard}"
-              Padding="{StaticResource PadMd}"
-              Visibility="{Binding StatusBanner, Converter={StaticResource NotEmptyToVis}}"
-              Margin="{StaticResource GapTopMd}">
-        <Grid>
-          <Grid.ColumnDefinitions>
-            <ColumnDefinition Width="*" />
-            <ColumnDefinition Width="Auto" />
-          </Grid.ColumnDefinitions>
-          <TextBlock Grid.Column="0" Text="{Binding StatusBanner}" Style="{StaticResource FaultText}" TextWrapping="Wrap" Margin="{StaticResource GapRightMd}" />
-          <Button Grid.Column="1" Content="Enable High Priority (No UAC)" Style="{StaticResource AccentButton}"
-                  Command="{Binding EnableHighPriorityAndRelaunchCommand}"
-                  Visibility="{Binding NeedsElevation, Converter={StaticResource BoolToVis}}" />
-          <Button Grid.Column="1" Content="Install PawnIO" Style="{StaticResource AccentButton}"
-                  Command="{Binding InstallPawnIoCommand}"
-                  Visibility="{Binding NeedsElevation, Converter={StaticResource BoolToVis}, ConverterParameter=invert}" />
-        </Grid>
-      </Border>
-    </StackPanel>
-
-    <!-- UNIFIED MASTER-DETAIL WORKSPACE -->
-    <Grid Grid.Row="2" Background="{StaticResource CanvasBrush}">
-      <Grid.ColumnDefinitions>
-        <ColumnDefinition Width="340" />
-        <ColumnDefinition Width="*" />
-      </Grid.ColumnDefinitions>
-
-      <!-- Left Master List: Native keyboard-navigable ListBox (no nested buttons, Style setters fix selection trigger) -->
-      <Border Grid.Column="0"
-              BorderBrush="{StaticResource BorderBrush}"
-              BorderThickness="{StaticResource HairlineRight}"
-              Padding="{StaticResource PadLg}">
-        <Grid>
-          <Grid.RowDefinitions>
-            <RowDefinition Height="Auto" />
-            <RowDefinition Height="*" />
-          </Grid.RowDefinitions>
-          <TextBlock Grid.Row="0" Text="FAN HEADERS" Style="{StaticResource SectionLabelText}" Margin="{StaticResource GapBottomSm}" />
-
-          <TextBlock Grid.Row="1"
-                     Text="No active fan headers reporting RPM. Enable 'Show unused (0 RPM)' above or ensure PawnIO + elevation are active."
-                     Style="{StaticResource MutedText}" TextWrapping="Wrap" VerticalAlignment="Top"
-                     Visibility="{Binding HasVisibleHeaders, Converter={StaticResource BoolToVis}, ConverterParameter=invert}" />
-
-          <ListBox Grid.Row="1"
-                   Style="{StaticResource SelectableCardListBox}"
-                   ItemsSource="{Binding VisibleHeaders}"
-                   SelectedItem="{Binding SelectedHeader, Mode=TwoWay}"
-                   Visibility="{Binding HasVisibleHeaders, Converter={StaticResource BoolToVis}}">
-            <ListBox.ItemTemplate>
-              <DataTemplate DataType="{x:Type vm:FanHeaderRowViewModel}">
-                <Border Margin="{StaticResource GapBottomSm}"
-                        CornerRadius="{StaticResource RadiusCard}"
-                        Padding="{StaticResource PadMd}"
-                        Cursor="Hand">
-                  <Border.Style>
-                    <Style TargetType="Border">
-                      <Setter Property="Background" Value="{StaticResource PanelBrush}" />
-                      <Setter Property="BorderBrush" Value="{StaticResource BorderBrush}" />
-                      <Setter Property="BorderThickness" Value="{StaticResource Hairline}" />
-                      <Style.Triggers>
-                        <Trigger Property="IsMouseOver" Value="True">
-                          <Setter Property="Background" Value="{StaticResource ElevatedBrush}" />
-                        </Trigger>
-                        <DataTrigger Binding="{Binding IsSelected}" Value="True">
-                          <Setter Property="BorderBrush" Value="{StaticResource AccentBrush}" />
-                          <Setter Property="BorderThickness" Value="{StaticResource SelectedBorder}" />
-                          <Setter Property="Background" Value="{StaticResource ElevatedBrush}" />
-                        </DataTrigger>
-                      </Style.Triggers>
-                    </Style>
-                  </Border.Style>
-                  <Grid>
-                    <Grid.ColumnDefinitions>
-                      <ColumnDefinition Width="*" />
-                      <ColumnDefinition Width="Auto" />
-                    </Grid.ColumnDefinitions>
-
-                    <StackPanel Grid.Column="0" Margin="{StaticResource GapRightSm}">
-                      <StackPanel Orientation="Horizontal" Margin="{StaticResource GapBottomXs}">
-                        <TextBlock Text="{Binding DisplayName}" FontWeight="SemiBold" FontSize="{StaticResource FontSizeSubheading}" Margin="{StaticResource GapRightSm}" />
-                        <TextBlock Text="{Binding ModeBadge}" Style="{StaticResource MonoSmallText}" Foreground="{StaticResource AccentBrush}" />
-                      </StackPanel>
-                      <TextBlock Text="{Binding CurrentRpm, StringFormat={}{0:N0} RPM}" Style="{StaticResource MonoValueText}" FontWeight="SemiBold" Margin="{StaticResource GapBottomXs}" />
-                      <TextBlock Text="{Binding SourceReadout}" Style="{StaticResource MonoSmallText}" TextTrimming="CharacterEllipsis" />
-                    </StackPanel>
-
-                    <StackPanel Grid.Column="1" VerticalAlignment="Center" HorizontalAlignment="Right">
-                      <controls:RadialGaugeControl Width="48" Height="48"
-                                                   DutyPercent="{Binding DisplayedDutyPercent}"
-                                                   TempC="{Binding SourceTempC}"
-                                                   Margin="{StaticResource GapBottomXs}" />
-                      <CheckBox Style="{StaticResource FlatToggleSwitch}"
-                                IsChecked="{Binding Enabled, Mode=TwoWay}"
-                                ToolTip="Enable software curve control (off restores BIOS Auto)"
-                                AutomationProperties.Name="Enable Fan Control"
-                                HorizontalAlignment="Center" />
-                    </StackPanel>
-                  </Grid>
-                </Border>
-              </DataTemplate>
-            </ListBox.ItemTemplate>
-          </ListBox>
-        </Grid>
-      </Border>
-
-      <!-- Right Anchored Detail Pane: Curve Editor -->
-      <ScrollViewer Grid.Column="1" VerticalScrollBarVisibility="Auto">
-        <Border Margin="{StaticResource PadLg}"
-                Background="{StaticResource PanelBrush}"
-                BorderBrush="{StaticResource BorderBrush}"
-                BorderThickness="{StaticResource Hairline}"
+        <!-- Attention Banner (only when PawnIO missing / non-elevated) -->
+        <Border Background="{StaticResource StatusWarnSubtleBrush}"
+                BorderBrush="{StaticResource StatusWarnBrush}"
+                BorderThickness="1"
                 CornerRadius="{StaticResource RadiusCard}"
-                Padding="{StaticResource PadLg}"
-                Visibility="{Binding HasSelectedHeader, Converter={StaticResource BoolToVis}}">
-          <StackPanel>
-            <!-- Top Selected Fan Header Bar + Live Readouts + Single Reset to BIOS -->
-            <Grid Margin="{StaticResource GapBottomMd}">
-              <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="*" />
-                <ColumnDefinition Width="Auto" />
-                <ColumnDefinition Width="Auto" />
-                <ColumnDefinition Width="Auto" />
-                <ColumnDefinition Width="Auto" />
-              </Grid.ColumnDefinitions>
-
-              <StackPanel Grid.Column="0" Margin="{StaticResource GapRightMd}">
-                <TextBox Text="{Binding EditorAlias, UpdateSourceTrigger=PropertyChanged}"
-                         AutomationProperties.Name="Fan Header Name"
-                         FontSize="16" FontWeight="SemiBold" Margin="{StaticResource GapBottomXs}" />
-                <TextBlock Text="{Binding EditorSubtitle}" Style="{StaticResource MutedText}" />
-              </StackPanel>
-
-              <StackPanel Grid.Column="1" Margin="{StaticResource GapRightMd}">
-                <TextBlock Text="DUTY" Style="{StaticResource SectionLabelText}" />
-                <TextBlock Text="{Binding EditorTargetDuty, StringFormat={}{0:0}%}" Style="{StaticResource MonoHeroText}" Foreground="{StaticResource AccentBrush}" />
-              </StackPanel>
-
-              <StackPanel Grid.Column="2" Margin="{StaticResource GapRightMd}">
-                <TextBlock Text="ACTUAL" Style="{StaticResource SectionLabelText}" />
-                <TextBlock Text="{Binding EditorActualRpm, StringFormat={}{0:N0} RPM}" Style="{StaticResource MonoHeroText}" Foreground="{StaticResource CoolCyanBrush}" />
-              </StackPanel>
-
-              <StackPanel Grid.Column="3" Margin="{StaticResource GapRightMd}">
-                <TextBlock Text="SOURCE" Style="{StaticResource SectionLabelText}" />
-                <TextBlock Text="{Binding EditorLiveTempC, StringFormat={}{0:0.0}°C}" Style="{StaticResource MonoHeroText}" />
-              </StackPanel>
-
-              <Button Grid.Column="4" Content="Reset to BIOS" Style="{StaticResource CompactButton}"
-                      Command="{Binding ResetSelectedToBiosCommand}"
-                      VerticalAlignment="Center" />
-            </Grid>
-
-            <!-- Inline Source & Mode Controls -->
-            <Grid Margin="{StaticResource GapBottomMd}">
-              <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="Auto" />
-                <ColumnDefinition Width="*" />
-                <ColumnDefinition Width="Auto" />
-                <ColumnDefinition Width="Auto" />
-              </Grid.ColumnDefinitions>
-              <TextBlock Grid.Column="0" Text="Drive from" Style="{StaticResource SecondaryText}" Margin="{StaticResource GapRightSm}" />
-              <ComboBox Grid.Column="1"
-                        ItemsSource="{Binding SensorChoices}"
-                        DisplayMemberPath="Label"
-                        SelectedItem="{Binding SelectedSensor, Mode=TwoWay}"
-                        AutomationProperties.Name="Temperature Sensor Source"
-                        Margin="{StaticResource GapRightMd}" />
-              <TextBlock Grid.Column="2" Text="Mode" Style="{StaticResource SecondaryText}" Margin="{StaticResource GapRightSm}" />
-              <StackPanel Grid.Column="3" Orientation="Horizontal">
-                <RadioButton Content="Curve" Style="{StaticResource SegmentRadio}" GroupName="FanMode"
-                             IsChecked="{Binding EditorMode, Converter={StaticResource EnumEquals}, ConverterParameter=Curve}" />
-                <RadioButton Content="Fixed %" Style="{StaticResource SegmentRadio}" GroupName="FanMode"
-                             IsChecked="{Binding EditorMode, Converter={StaticResource EnumEquals}, ConverterParameter=Fixed}" />
-                <RadioButton Content="BIOS Auto" Style="{StaticResource SegmentRadio}" GroupName="FanMode"
-                             IsChecked="{Binding EditorMode, Converter={StaticResource EnumEquals}, ConverterParameter=BiosAuto}" />
-              </StackPanel>
-            </Grid>
-
-            <!-- Anchored Interactive Fan Curve Canvas -->
-            <StackPanel Visibility="{Binding IsCurveMode, Converter={StaticResource BoolToVis}}" Margin="{StaticResource GapBottomMd}">
-              <controls:FanCurveCanvas x:Name="CurveEditor"
-                                       Height="260"
-                                       Points="{Binding EditorPoints}"
-                                       LiveTempC="{Binding EditorLiveTempC}"
-                                       TargetDuty="{Binding EditorTargetDuty}"
-                                       SafetyFloor="{Binding EditorSafetyFloor}"
-                                       AutomationProperties.Name="Fan Curve Graph" />
-              <TextBlock Text="Drag nodes to shape curve  ·  Double-click to add  ·  Right-click or Del to remove  ·  [ / ] &amp; Arrow keys nudge"
-                         Style="{StaticResource MutedText}" Margin="{StaticResource GapTopSm}" />
-            </StackPanel>
-
-            <!-- Fixed % Mode Slider -->
-            <Grid Visibility="{Binding IsFixedMode, Converter={StaticResource BoolToVis}}" Margin="{StaticResource GapBottomMd}">
-              <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="96" />
-                <ColumnDefinition Width="*" />
-                <ColumnDefinition Width="52" />
-              </Grid.ColumnDefinitions>
-              <TextBlock Grid.Column="0" Text="Fixed Duty" Style="{StaticResource SecondaryText}" />
-              <Slider Grid.Column="1" Minimum="0" Maximum="100" TickFrequency="1" IsSnapToTickEnabled="True"
-                      AutomationProperties.Name="Fixed Duty Percent"
-                      Value="{Binding EditorFixedDuty, Mode=TwoWay}" />
-              <TextBlock Grid.Column="2" Text="{Binding EditorFixedDuty, StringFormat={}{0:0}%}" Style="{StaticResource MonoValueText}" HorizontalAlignment="Right" />
-            </Grid>
-
-            <!-- Curve Tuning Parameters (LostFocus allows typing decimals cleanly) -->
-            <UniformGrid Rows="1" Columns="4">
-              <StackPanel Margin="{StaticResource GapRightSm}">
-                <TextBlock Text="HYSTERESIS (°C)" Style="{StaticResource SectionLabelText}" Margin="{StaticResource GapBottomXs}" />
-                <TextBox Text="{Binding EditorHysteresis, UpdateSourceTrigger=LostFocus, StringFormat=0.##}"
-                         Style="{StaticResource MonoTextBox}"
-                         AutomationProperties.Name="Hysteresis Degrees Celsius" />
-              </StackPanel>
-              <StackPanel Margin="{StaticResource GapRightSm}">
-                <TextBlock Text="STEP UP (%/s)" Style="{StaticResource SectionLabelText}" Margin="{StaticResource GapBottomXs}" />
-                <TextBox Text="{Binding EditorStepUp, UpdateSourceTrigger=LostFocus, StringFormat=0.##}"
-                         Style="{StaticResource MonoTextBox}"
-                         AutomationProperties.Name="Step Up Percent Per Second" />
-              </StackPanel>
-              <StackPanel Margin="{StaticResource GapRightSm}">
-                <TextBlock Text="STEP DOWN (%/s)" Style="{StaticResource SectionLabelText}" Margin="{StaticResource GapBottomXs}" />
-                <TextBox Text="{Binding EditorStepDown, UpdateSourceTrigger=LostFocus, StringFormat=0.##}"
-                         Style="{StaticResource MonoTextBox}"
-                         AutomationProperties.Name="Step Down Percent Per Second" />
-              </StackPanel>
-              <StackPanel>
-                <TextBlock Text="SAFETY FLOOR (%)" Style="{StaticResource SectionLabelText}" Margin="{StaticResource GapBottomXs}" />
-                <TextBox Text="{Binding EditorSafetyFloor, UpdateSourceTrigger=LostFocus, StringFormat=0.##}"
-                         Style="{StaticResource MonoTextBox}"
-                         AutomationProperties.Name="Safety Floor Percent" />
-              </StackPanel>
-            </UniformGrid>
-          </StackPanel>
+                Padding="12,9"
+                Visibility="{Binding StatusBanner, Converter={StaticResource NotEmptyToVis}}"
+                Margin="0,0,0,14">
+          <Grid>
+            <Grid.ColumnDefinitions>
+              <ColumnDefinition Width="*" />
+              <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+            <TextBlock Grid.Column="0" Text="{Binding StatusBanner}" Style="{StaticResource FaultText}"
+                       TextWrapping="Wrap" VerticalAlignment="Center" Margin="0,0,14,0" />
+            <Button Grid.Column="1" Content="Enable High Priority" Style="{StaticResource CompactAccentButton}"
+                    Command="{Binding EnableHighPriorityAndRelaunchCommand}"
+                    Visibility="{Binding NeedsElevation, Converter={StaticResource BoolToVis}}"
+                    VerticalAlignment="Center" />
+            <Button Grid.Column="1" Content="Install PawnIO" Style="{StaticResource CompactAccentButton}"
+                    Command="{Binding InstallPawnIoCommand}"
+                    Visibility="{Binding NeedsElevation, Converter={StaticResource BoolToVis}, ConverterParameter=invert}"
+                    VerticalAlignment="Center" />
+          </Grid>
         </Border>
-      </ScrollViewer>
+
+        <!-- Section 1: Cooling Preferences (4 Title-Only Cards) -->
+        <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
+          <TextBlock Text="Cooling preference" Style="{StaticResource SectionLabelText}" Margin="0,0,6,0" />
+          <controls:HelpHint Title="Cooling presets"
+                             Summary="Applies hardware-aware curves while preserving each header's sensor binding and safe minimum speed." />
+        </StackPanel>
+
+        <UniformGrid Rows="1" Columns="4" Margin="-5,0,-5,10">
+          <!-- Quiet -->
+          <RadioButton Style="{StaticResource SelectableCardRadio}" GroupName="CoolingPreset" Margin="5" Padding="14,12"
+                       IsChecked="{Binding IsQuietPreset, Mode=OneWay}"
+                       Command="{Binding SelectCoolingPresetCommand}" CommandParameter="Quiet">
+            <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" VerticalAlignment="Center">
+              <Border Width="30" Height="30" CornerRadius="6" Background="{StaticResource StatusOkSubtleBrush}" Margin="0,0,10,0">
+                <Path Width="15" Height="15" Stretch="Uniform" Data="{StaticResource IconLeaf}"
+                      Fill="{StaticResource StatusOkBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" />
+              </Border>
+              <TextBlock Text="Quiet" FontSize="14" FontWeight="SemiBold" VerticalAlignment="Center" />
+            </StackPanel>
+          </RadioButton>
+
+          <!-- Balanced -->
+          <RadioButton Style="{StaticResource SelectableCardRadio}" GroupName="CoolingPreset" Margin="5" Padding="14,12"
+                       IsChecked="{Binding IsBalancedPreset, Mode=OneWay}"
+                       Command="{Binding SelectCoolingPresetCommand}" CommandParameter="Balanced">
+            <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" VerticalAlignment="Center">
+              <Border Width="30" Height="30" CornerRadius="6" Background="{StaticResource AccentSubtleBrush}" Margin="0,0,10,0">
+                <Path Width="15" Height="15" Stretch="Uniform" Data="{StaticResource IconBalance}"
+                      Fill="{StaticResource AccentBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" />
+              </Border>
+              <TextBlock Text="Balanced" FontSize="14" FontWeight="SemiBold" VerticalAlignment="Center" />
+            </StackPanel>
+          </RadioButton>
+
+          <!-- Performance -->
+          <RadioButton Style="{StaticResource SelectableCardRadio}" GroupName="CoolingPreset" Margin="5" Padding="14,12"
+                       IsChecked="{Binding IsPerformancePreset, Mode=OneWay}"
+                       Command="{Binding SelectCoolingPresetCommand}" CommandParameter="Performance">
+            <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" VerticalAlignment="Center">
+              <Border Width="30" Height="30" CornerRadius="6" Background="{StaticResource StatusWarnSubtleBrush}" Margin="0,0,10,0">
+                <Path Width="15" Height="15" Stretch="Uniform" Data="{StaticResource IconRocket}"
+                      Fill="{StaticResource StatusWarnBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" />
+              </Border>
+              <TextBlock Text="Performance" FontSize="14" FontWeight="SemiBold" VerticalAlignment="Center" />
+            </StackPanel>
+          </RadioButton>
+
+          <!-- Custom -->
+          <RadioButton Style="{StaticResource SelectableCardRadio}" GroupName="CoolingPreset" Margin="5" Padding="14,12"
+                       IsChecked="{Binding IsCustomPreset, Mode=OneWay}"
+                       Command="{Binding SelectCoolingPresetCommand}" CommandParameter="Custom">
+            <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" VerticalAlignment="Center">
+              <Border Width="30" Height="30" CornerRadius="6" Background="{StaticResource InsetBrush}"
+                      BorderBrush="{StaticResource BorderStrongBrush}" BorderThickness="1" Margin="0,0,10,0">
+                <Path Width="14" Height="14" Stretch="Uniform" Data="{StaticResource IconSliders}"
+                      Fill="{StaticResource TextPrimaryBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" />
+              </Border>
+              <TextBlock Text="Custom" FontSize="14" FontWeight="SemiBold" VerticalAlignment="Center" />
+            </StackPanel>
+          </RadioButton>
+        </UniformGrid>
+
+        <!-- Single-Line Active Preset Summary Banner -->
+        <Border Style="{StaticResource SurfaceCard}" Padding="12,8" Margin="0,0,0,16">
+          <Grid>
+            <Grid.ColumnDefinitions>
+              <ColumnDefinition Width="Auto" />
+              <ColumnDefinition Width="*" />
+              <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+            <Border Grid.Column="0" Background="{StaticResource AccentSubtleBrush}" BorderBrush="{StaticResource AccentBrush}"
+                    BorderThickness="1" CornerRadius="{StaticResource RadiusTight}" Padding="8,2" Margin="0,0,10,0" VerticalAlignment="Center">
+              <TextBlock Text="{Binding ActivePresetLabel}" FontSize="12" FontWeight="SemiBold" Foreground="{StaticResource AccentTextBrush}" />
+            </Border>
+            <TextBlock Grid.Column="1" Text="{Binding ActiveFansSummaryText}" Style="{StaticResource SecondaryText}"
+                       Typography.NumeralAlignment="Tabular" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" Margin="0,0,12,0" />
+            <Button Grid.Column="2" Content="Fine-tune in Advanced" Style="{StaticResource CompactButton}"
+                    Command="{Binding ToggleAdvancedModeCommand}" VerticalAlignment="Center" />
+          </Grid>
+        </Border>
+
+        <!-- Section 2: Current Temperatures + Compact Live Trend -->
+        <TextBlock Text="Temperatures" Style="{StaticResource SectionLabelText}" Margin="0,0,0,8" />
+
+        <Grid Margin="0,0,0,16">
+          <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="1*" />
+            <ColumnDefinition Width="10" />
+            <ColumnDefinition Width="1*" />
+            <ColumnDefinition Width="10" />
+            <ColumnDefinition Width="1*" />
+            <ColumnDefinition Width="10" />
+            <ColumnDefinition Width="1.35*" />
+          </Grid.ColumnDefinitions>
+
+          <!-- CPU Card -->
+          <Border Grid.Column="0" Style="{StaticResource SurfaceCard}" Padding="12,10">
+            <StackPanel VerticalAlignment="Center">
+              <Grid Margin="0,0,0,2">
+                <Grid.ColumnDefinitions>
+                  <ColumnDefinition Width="*" />
+                  <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <TextBlock Grid.Column="0" Text="CPU" Style="{StaticResource MutedText}" FontWeight="SemiBold" />
+                <TextBlock Grid.Column="1" Text="{Binding CpuLoadText}" Style="{StaticResource TabularMutedText}" />
+              </Grid>
+              <TextBlock Text="{Binding CpuTempText}" Style="{StaticResource MonoHeroText}" Foreground="{StaticResource AccentTextBrush}" />
+            </StackPanel>
+          </Border>
+
+          <!-- GPU Card -->
+          <Border Grid.Column="2" Style="{StaticResource SurfaceCard}" Padding="12,10">
+            <StackPanel VerticalAlignment="Center">
+              <Grid Margin="0,0,0,2">
+                <Grid.ColumnDefinitions>
+                  <ColumnDefinition Width="*" />
+                  <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <TextBlock Grid.Column="0" Text="GPU" Style="{StaticResource MutedText}" FontWeight="SemiBold" />
+                <TextBlock Grid.Column="1" Text="{Binding GpuLoadText}" Style="{StaticResource TabularMutedText}" />
+              </Grid>
+              <StackPanel Orientation="Horizontal" VerticalAlignment="Bottom">
+                <TextBlock Text="{Binding GpuTempText}" Style="{StaticResource MonoHeroText}" Foreground="{StaticResource CoolCyanBrush}" Margin="0,0,8,0" />
+                <TextBlock Text="{Binding GpuHotspotText}" Style="{StaticResource TabularMutedText}"
+                           Visibility="{Binding GpuHotspotText, Converter={StaticResource NotEmptyToVis}}"
+                           VerticalAlignment="Bottom" Margin="0,0,0,2" />
+              </StackPanel>
+            </StackPanel>
+          </Border>
+
+          <!-- Motherboard Card -->
+          <Border Grid.Column="4" Style="{StaticResource SurfaceCard}" Padding="12,10">
+            <StackPanel VerticalAlignment="Center">
+              <TextBlock Text="Motherboard" Style="{StaticResource MutedText}" FontWeight="SemiBold" Margin="0,0,0,2" />
+              <TextBlock Text="{Binding MbTempText}" Style="{StaticResource MonoHeroText}" Foreground="{StaticResource StatusOkBrush}" />
+            </StackPanel>
+          </Border>
+
+          <!-- Compact Live Thermal Trend Sparkline Card -->
+          <Border Grid.Column="6" Style="{StaticResource SurfaceCard}" Padding="12,8">
+            <Grid>
+              <Grid.RowDefinitions>
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="*" />
+              </Grid.RowDefinitions>
+              <StackPanel Grid.Row="0" Orientation="Horizontal" Margin="0,0,0,4">
+                <TextBlock Text="Live trend" FontSize="11.5" FontWeight="SemiBold" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,0,10,0" />
+                <Border Width="10" Height="2" Background="{StaticResource AccentBrush}" VerticalAlignment="Center" Margin="0,0,4,0" />
+                <TextBlock Text="CPU" Style="{StaticResource MutedText}" Margin="0,0,8,0" />
+                <Border Width="10" Height="2" Background="{StaticResource CoolCyanBrush}" VerticalAlignment="Center" Margin="0,0,4,0" />
+                <TextBlock Text="GPU" Style="{StaticResource MutedText}" />
+              </StackPanel>
+              <Grid Grid.Row="1" Height="40">
+                <controls:SparklineControl Minimum="25" Maximum="95"
+                                           Values="{Binding CpuSparkline}"
+                                           Stroke="{StaticResource SparklineCpuBrush}"
+                                           Fill="{StaticResource CpuAreaFill}" />
+                <controls:SparklineControl Minimum="25" Maximum="95"
+                                           Values="{Binding GpuSparkline}"
+                                           Stroke="{StaticResource SparklineGpuBrush}"
+                                           Fill="{StaticResource GpuAreaFill}" />
+              </Grid>
+            </Grid>
+          </Border>
+        </Grid>
+
+        <!-- Active Fan Speeds Strip (aligned without wrapping) -->
+        <StackPanel Visibility="{Binding HasVisibleHeaders, Converter={StaticResource BoolToVis}}">
+          <TextBlock Text="Active fan speeds" Style="{StaticResource SectionLabelText}" Margin="0,0,0,8" />
+
+          <ItemsControl ItemsSource="{Binding VisibleHeaders}" Margin="-4,0,-4,0">
+            <ItemsControl.ItemsPanel>
+              <ItemsPanelTemplate>
+                <UniformGrid Columns="3" />
+              </ItemsPanelTemplate>
+            </ItemsControl.ItemsPanel>
+            <ItemsControl.ItemTemplate>
+              <DataTemplate DataType="{x:Type vm:FanHeaderRowViewModel}">
+                <Button Style="{StaticResource CardSelectButton}"
+                        Command="{Binding DataContext.OpenHeaderInAdvancedCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                        CommandParameter="{Binding}"
+                        Margin="4">
+                  <Border Background="{StaticResource PanelBrush}" BorderBrush="{StaticResource BorderBrush}"
+                          BorderThickness="1" CornerRadius="{StaticResource RadiusCard}" Padding="12,9">
+                    <Grid>
+                      <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="42" />
+                      </Grid.ColumnDefinitions>
+                      <StackPanel Grid.Column="0" Margin="0,0,10,0" VerticalAlignment="Center">
+                        <TextBlock Text="{Binding DisplayName}" FontWeight="SemiBold" FontSize="13" TextTrimming="CharacterEllipsis" />
+                        <TextBlock Text="{Binding SourceReadout}" Style="{StaticResource TabularMutedText}" TextTrimming="CharacterEllipsis" />
+                      </StackPanel>
+                      <TextBlock Grid.Column="1" Text="{Binding CurrentRpm, StringFormat={}{0:N0} RPM}"
+                                 Style="{StaticResource MonoValueText}" FontWeight="SemiBold"
+                                 VerticalAlignment="Center" HorizontalAlignment="Right" Margin="0,0,10,0" />
+                      <TextBlock Grid.Column="2" Text="{Binding DisplayedDutyPercent, StringFormat={}{0:0}%}"
+                                 Style="{StaticResource MonoSmallText}" Foreground="{StaticResource AccentTextBrush}"
+                                 VerticalAlignment="Center" HorizontalAlignment="Right" />
+                    </Grid>
+                  </Border>
+                </Button>
+              </DataTemplate>
+            </ItemsControl.ItemTemplate>
+          </ItemsControl>
+        </StackPanel>
+
+      </StackPanel>
+    </ScrollViewer>
+
+    <!-- ===================== ADVANCED MODE (FULL FAN-CURVE ENGINEERING) ===================== -->
+    <Grid Grid.Row="1" Visibility="{Binding IsAdvancedMode, Converter={StaticResource BoolToVis}}">
+      <Grid.RowDefinitions>
+        <RowDefinition Height="Auto" />
+        <RowDefinition Height="*" />
+      </Grid.RowDefinitions>
+
+      <!-- Compact Top Telemetry Strip + Fault Banner -->
+      <StackPanel Grid.Row="0" Margin="18,12,18,10">
+        <UniformGrid Rows="1" Columns="3">
+          <Border Style="{StaticResource SurfaceCard}" Padding="12,8" Margin="0,0,10,0">
+            <Grid>
+              <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="*" />
+              </Grid.ColumnDefinitions>
+              <StackPanel Grid.Column="0" Margin="0,0,12,0">
+                <TextBlock Text="CPU" Style="{StaticResource MutedText}" FontWeight="SemiBold" />
+                <TextBlock Text="{Binding CpuTempText}" Style="{StaticResource MonoHeroText}" Foreground="{StaticResource AccentTextBrush}" />
+                <TextBlock Text="{Binding CpuLoadText}" Style="{StaticResource TabularMutedText}" />
+              </StackPanel>
+              <controls:SparklineControl Grid.Column="1" Height="38" Minimum="25" Maximum="95"
+                                         Values="{Binding CpuSparkline}"
+                                         Stroke="{StaticResource SparklineCpuBrush}"
+                                         Fill="{StaticResource CpuAreaFill}"
+                                         VerticalAlignment="Center" />
+            </Grid>
+          </Border>
+
+          <Border Style="{StaticResource SurfaceCard}" Padding="12,8" Margin="0,0,10,0">
+            <Grid>
+              <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="*" />
+              </Grid.ColumnDefinitions>
+              <StackPanel Grid.Column="0" Margin="0,0,12,0">
+                <TextBlock Text="GPU" Style="{StaticResource MutedText}" FontWeight="SemiBold" />
+                <TextBlock Text="{Binding GpuTempText}" Style="{StaticResource MonoHeroText}" Foreground="{StaticResource CoolCyanBrush}" />
+                <StackPanel Orientation="Horizontal">
+                  <TextBlock Text="{Binding GpuHotspotText}" Style="{StaticResource TabularMutedText}" Margin="0,0,8,0" />
+                  <TextBlock Text="{Binding GpuLoadText}" Style="{StaticResource TabularMutedText}" />
+                </StackPanel>
+              </StackPanel>
+              <controls:SparklineControl Grid.Column="1" Height="38" Minimum="25" Maximum="95"
+                                         Values="{Binding GpuSparkline}"
+                                         Stroke="{StaticResource SparklineGpuBrush}"
+                                         Fill="{StaticResource GpuAreaFill}"
+                                         VerticalAlignment="Center" />
+            </Grid>
+          </Border>
+
+          <Border Style="{StaticResource SurfaceCard}" Padding="12,8">
+            <StackPanel VerticalAlignment="Center">
+              <TextBlock Text="Motherboard" Style="{StaticResource MutedText}" FontWeight="SemiBold" />
+              <TextBlock Text="{Binding MbTempText}" Style="{StaticResource MonoHeroText}" Foreground="{StaticResource StatusOkBrush}" />
+            </StackPanel>
+          </Border>
+        </UniformGrid>
+
+        <!-- Fault Banner -->
+        <Border Background="{StaticResource StatusWarnSubtleBrush}"
+                BorderBrush="{StaticResource StatusWarnBrush}"
+                BorderThickness="1"
+                CornerRadius="{StaticResource RadiusCard}"
+                Padding="12,8"
+                Visibility="{Binding StatusBanner, Converter={StaticResource NotEmptyToVis}}"
+                Margin="0,10,0,0">
+          <Grid>
+            <Grid.ColumnDefinitions>
+              <ColumnDefinition Width="*" />
+              <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+            <TextBlock Grid.Column="0" Text="{Binding StatusBanner}" Style="{StaticResource FaultText}" TextWrapping="Wrap" Margin="0,0,14,0" />
+            <Button Grid.Column="1" Content="Enable High Priority" Style="{StaticResource CompactAccentButton}"
+                    Command="{Binding EnableHighPriorityAndRelaunchCommand}"
+                    Visibility="{Binding NeedsElevation, Converter={StaticResource BoolToVis}}" />
+            <Button Grid.Column="1" Content="Install PawnIO" Style="{StaticResource CompactAccentButton}"
+                    Command="{Binding InstallPawnIoCommand}"
+                    Visibility="{Binding NeedsElevation, Converter={StaticResource BoolToVis}, ConverterParameter=invert}" />
+          </Grid>
+        </Border>
+      </StackPanel>
+
+      <!-- Master-Detail Fan Curve Workspace -->
+      <Grid Grid.Row="1">
+        <Grid.ColumnDefinitions>
+          <ColumnDefinition Width="310" />
+          <ColumnDefinition Width="*" />
+        </Grid.ColumnDefinitions>
+
+        <!-- Left Master List -->
+        <Border Grid.Column="0"
+                BorderBrush="{StaticResource BorderBrush}"
+                BorderThickness="{StaticResource HairlineRight}"
+                Padding="18,6,14,16">
+          <Grid>
+            <Grid.RowDefinitions>
+              <RowDefinition Height="Auto" />
+              <RowDefinition Height="*" />
+            </Grid.RowDefinitions>
+            <TextBlock Grid.Row="0" Text="Fan headers" Style="{StaticResource SectionLabelText}" Margin="0,0,0,8" />
+
+            <TextBlock Grid.Row="1"
+                       Text="No active fan headers reporting RPM."
+                       Style="{StaticResource SecondaryText}" TextWrapping="Wrap" VerticalAlignment="Top"
+                       Visibility="{Binding HasVisibleHeaders, Converter={StaticResource BoolToVis}, ConverterParameter=invert}" />
+
+            <ListBox Grid.Row="1"
+                     Style="{StaticResource SelectableCardListBox}"
+                     ItemsSource="{Binding VisibleHeaders}"
+                     SelectedItem="{Binding SelectedHeader, Mode=TwoWay}"
+                     Visibility="{Binding HasVisibleHeaders, Converter={StaticResource BoolToVis}}">
+              <ListBox.ItemTemplate>
+                <DataTemplate DataType="{x:Type vm:FanHeaderRowViewModel}">
+                  <Border Margin="0,0,0,8"
+                          CornerRadius="{StaticResource RadiusCard}"
+                          Padding="10,9"
+                          Cursor="Hand">
+                    <Border.Style>
+                      <Style TargetType="Border">
+                        <Setter Property="Background" Value="{StaticResource PanelBrush}" />
+                        <Setter Property="BorderBrush" Value="{StaticResource BorderBrush}" />
+                        <Setter Property="BorderThickness" Value="1" />
+                        <Style.Triggers>
+                          <Trigger Property="IsMouseOver" Value="True">
+                            <Setter Property="Background" Value="{StaticResource ElevatedBrush}" />
+                          </Trigger>
+                          <DataTrigger Binding="{Binding IsSelected}" Value="True">
+                            <Setter Property="BorderBrush" Value="{StaticResource AccentBrush}" />
+                            <Setter Property="BorderThickness" Value="1.5" />
+                            <Setter Property="Background" Value="{StaticResource ElevatedBrush}" />
+                          </DataTrigger>
+                        </Style.Triggers>
+                      </Style>
+                    </Border.Style>
+                    <Grid>
+                      <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                      </Grid.ColumnDefinitions>
+
+                      <StackPanel Grid.Column="0" Margin="0,0,8,0">
+                        <StackPanel Orientation="Horizontal" Margin="0,0,0,3">
+                          <TextBlock Text="{Binding DisplayName}" FontWeight="SemiBold" FontSize="13.5" Margin="0,0,6,0" />
+                          <TextBlock Text="{Binding ModeBadge}" Style="{StaticResource MonoSmallText}" Foreground="{StaticResource AccentTextBrush}" />
+                        </StackPanel>
+                        <TextBlock Text="{Binding CurrentRpm, StringFormat={}{0:N0} RPM}" Style="{StaticResource MonoValueText}" FontWeight="SemiBold" Margin="0,0,0,2" />
+                        <TextBlock Text="{Binding SourceReadout}" Style="{StaticResource TabularMutedText}" TextTrimming="CharacterEllipsis" />
+                      </StackPanel>
+
+                      <StackPanel Grid.Column="1" VerticalAlignment="Center" HorizontalAlignment="Right">
+                        <controls:RadialGaugeControl Width="46" Height="46"
+                                                     DutyPercent="{Binding DisplayedDutyPercent}"
+                                                     TempC="{Binding SourceTempC}"
+                                                     Margin="0,0,0,4" />
+                        <CheckBox Style="{StaticResource FlatToggleSwitch}"
+                                  IsChecked="{Binding Enabled, Mode=TwoWay}"
+                                  ToolTip="Toggle MarinRGB fan control (off restores BIOS Auto)"
+                                  AutomationProperties.Name="Enable Fan Control"
+                                  HorizontalAlignment="Center" />
+                      </StackPanel>
+                    </Grid>
+                  </Border>
+                </DataTemplate>
+              </ListBox.ItemTemplate>
+            </ListBox>
+          </Grid>
+        </Border>
+
+        <!-- Right Curve Editor Detail Pane -->
+        <ScrollViewer Grid.Column="1" VerticalScrollBarVisibility="Auto">
+          <Border Margin="14,6,18,16"
+                  Style="{StaticResource SurfaceCard}"
+                  Padding="16"
+                  Visibility="{Binding HasSelectedHeader, Converter={StaticResource BoolToVis}}">
+            <StackPanel>
+              <!-- Selected Fan Header + Live Readouts + Reset -->
+              <Grid Margin="0,0,0,14">
+                <Grid.ColumnDefinitions>
+                  <ColumnDefinition Width="*" />
+                  <ColumnDefinition Width="Auto" />
+                  <ColumnDefinition Width="Auto" />
+                  <ColumnDefinition Width="Auto" />
+                  <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+
+                <StackPanel Grid.Column="0" Margin="0,0,14,0">
+                  <TextBox Text="{Binding EditorAlias, UpdateSourceTrigger=PropertyChanged}"
+                           AutomationProperties.Name="Fan Header Name"
+                           FontSize="14.5" FontWeight="SemiBold" Margin="0,0,0,3" />
+                  <TextBlock Text="{Binding EditorSubtitle}" Style="{StaticResource MutedText}" />
+                </StackPanel>
+
+                <StackPanel Grid.Column="1" Margin="0,0,16,0">
+                  <TextBlock Text="Target" Style="{StaticResource MutedText}" />
+                  <TextBlock Text="{Binding EditorTargetDuty, StringFormat={}{0:0}%}" Style="{StaticResource MonoHeroText}" Foreground="{StaticResource AccentTextBrush}" />
+                </StackPanel>
+
+                <StackPanel Grid.Column="2" Margin="0,0,16,0">
+                  <TextBlock Text="Measured" Style="{StaticResource MutedText}" />
+                  <TextBlock Text="{Binding EditorActualRpm, StringFormat={}{0:N0} RPM}" Style="{StaticResource MonoHeroText}" Foreground="{StaticResource CoolCyanBrush}" />
+                </StackPanel>
+
+                <StackPanel Grid.Column="3" Margin="0,0,16,0">
+                  <TextBlock Text="Sensor" Style="{StaticResource MutedText}" />
+                  <TextBlock Text="{Binding EditorLiveTempC, StringFormat={}{0:0.0}°C}" Style="{StaticResource MonoHeroText}" />
+                </StackPanel>
+
+                <Button Grid.Column="4" Content="Reset to BIOS" Style="{StaticResource CompactButton}"
+                        Command="{Binding ResetSelectedToBiosCommand}"
+                        VerticalAlignment="Center" />
+              </Grid>
+
+              <!-- Temperature Source & Control Mode -->
+              <Grid Margin="0,0,0,14">
+                <Grid.ColumnDefinitions>
+                  <ColumnDefinition Width="Auto" />
+                  <ColumnDefinition Width="*" />
+                  <ColumnDefinition Width="Auto" />
+                  <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+
+                <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,8,0">
+                  <TextBlock Text="Sensor" Style="{StaticResource SectionLabelText}" Margin="0,0,4,0" />
+                  <controls:HelpHint Title="Temperature source"
+                                     Summary="Selects which temperature sensor drives this fan header." />
+                </StackPanel>
+
+                <ComboBox Grid.Column="1"
+                          ItemsSource="{Binding SensorChoices}"
+                          DisplayMemberPath="Label"
+                          SelectedItem="{Binding SelectedSensor, Mode=TwoWay}"
+                          AutomationProperties.Name="Temperature Sensor Source"
+                          Margin="0,0,14,0" />
+
+                <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,8,0">
+                  <TextBlock Text="Mode" Style="{StaticResource SectionLabelText}" Margin="0,0,4,0" />
+                  <controls:HelpHint Title="Fan control mode"
+                                     Summary="Curve tracks temperature, Fixed holds a constant duty %, BIOS Auto returns control to the motherboard." />
+                </StackPanel>
+
+                <StackPanel Grid.Column="3" Orientation="Horizontal">
+                  <RadioButton Content="Curve" Style="{StaticResource SegmentRadio}" GroupName="FanMode" Margin="0,0,4,0"
+                               IsChecked="{Binding EditorMode, Converter={StaticResource EnumEquals}, ConverterParameter=Curve}" />
+                  <RadioButton Content="Fixed %" Style="{StaticResource SegmentRadio}" GroupName="FanMode" Margin="0,0,4,0"
+                               IsChecked="{Binding EditorMode, Converter={StaticResource EnumEquals}, ConverterParameter=Fixed}" />
+                  <RadioButton Content="BIOS Auto" Style="{StaticResource SegmentRadio}" GroupName="FanMode"
+                               IsChecked="{Binding EditorMode, Converter={StaticResource EnumEquals}, ConverterParameter=BiosAuto}" />
+                </StackPanel>
+              </Grid>
+
+              <!-- Interactive Fan Curve Canvas -->
+              <StackPanel Visibility="{Binding IsCurveMode, Converter={StaticResource BoolToVis}}" Margin="0,0,0,14">
+                <controls:FanCurveCanvas x:Name="CurveEditor"
+                                         Height="230"
+                                         Points="{Binding EditorPoints}"
+                                         LiveTempC="{Binding EditorLiveTempC}"
+                                         TargetDuty="{Binding EditorTargetDuty}"
+                                         SafetyFloor="{Binding EditorSafetyFloor}"
+                                         AutomationProperties.Name="Fan Curve Graph" />
+                <TextBlock Text="Drag points · Double-click to add · Right-click or Delete to remove · [ / ] and arrows nudge"
+                           Style="{StaticResource MutedText}" Margin="0,6,0,0" />
+              </StackPanel>
+
+              <!-- Fixed % Mode Slider -->
+              <Grid Visibility="{Binding IsFixedMode, Converter={StaticResource BoolToVis}}" Margin="0,0,0,14">
+                <Grid.ColumnDefinitions>
+                  <ColumnDefinition Width="Auto" />
+                  <ColumnDefinition Width="*" />
+                  <ColumnDefinition Width="48" />
+                </Grid.ColumnDefinitions>
+                <TextBlock Grid.Column="0" Text="Fixed speed" Style="{StaticResource SectionLabelText}" Margin="0,0,12,0" />
+                <Slider Grid.Column="1" Minimum="0" Maximum="100" TickFrequency="1" IsSnapToTickEnabled="True"
+                        AutomationProperties.Name="Fixed Duty Percent"
+                        Value="{Binding EditorFixedDuty, Mode=TwoWay}" />
+                <TextBlock Grid.Column="2" Text="{Binding EditorFixedDuty, StringFormat={}{0:0}%}" Style="{StaticResource MonoValueText}" HorizontalAlignment="Right" />
+              </Grid>
+
+              <!-- Tuning Parameters -->
+              <UniformGrid Rows="1" Columns="4">
+                <StackPanel Margin="0,0,10,0">
+                  <StackPanel Orientation="Horizontal" Margin="0,0,0,4">
+                    <TextBlock Text="Hysteresis (°C)" Style="{StaticResource MutedText}" FontWeight="SemiBold" Margin="0,0,4,0" />
+                    <controls:HelpHint Title="Hysteresis"
+                                       Summary="Temperature deadband before fan speed steps down."
+                                       Tip="2-3°C prevents rapid speed oscillation." />
+                  </StackPanel>
+                  <TextBox Text="{Binding EditorHysteresis, UpdateSourceTrigger=LostFocus, StringFormat=0.##}"
+                           Style="{StaticResource MonoTextBox}"
+                           AutomationProperties.Name="Hysteresis Degrees Celsius" />
+                </StackPanel>
+
+                <StackPanel Margin="0,0,10,0">
+                  <StackPanel Orientation="Horizontal" Margin="0,0,0,4">
+                    <TextBlock Text="Step up (%/s)" Style="{StaticResource MutedText}" FontWeight="SemiBold" Margin="0,0,4,0" />
+                    <controls:HelpHint Title="Step-up rate"
+                                       Summary="Maximum duty acceleration per second when temperature rises."
+                                       Tip="6-10 %/s smooths short spikes." />
+                  </StackPanel>
+                  <TextBox Text="{Binding EditorStepUp, UpdateSourceTrigger=LostFocus, StringFormat=0.##}"
+                           Style="{StaticResource MonoTextBox}"
+                           AutomationProperties.Name="Step Up Percent Per Second" />
+                </StackPanel>
+
+                <StackPanel Margin="0,0,10,0">
+                  <StackPanel Orientation="Horizontal" Margin="0,0,0,4">
+                    <TextBlock Text="Step down (%/s)" Style="{StaticResource MutedText}" FontWeight="SemiBold" Margin="0,0,4,0" />
+                    <controls:HelpHint Title="Step-down rate"
+                                       Summary="Maximum duty deceleration per second as temperature drops."
+                                       Tip="3-5 %/s gives a gradual cooldown." />
+                  </StackPanel>
+                  <TextBox Text="{Binding EditorStepDown, UpdateSourceTrigger=LostFocus, StringFormat=0.##}"
+                           Style="{StaticResource MonoTextBox}"
+                           AutomationProperties.Name="Step Down Percent Per Second" />
+                </StackPanel>
+
+                <StackPanel>
+                  <StackPanel Orientation="Horizontal" Margin="0,0,0,4">
+                    <TextBlock Text="Min speed (%)" Style="{StaticResource MutedText}" FontWeight="SemiBold" Margin="0,0,4,0" />
+                    <controls:HelpHint Title="Minimum safety speed"
+                                       Summary="Lowest duty percentage permitted on this header."
+                                       Tip="Keep CPU fans at 25%+ and pumps at 35%+." />
+                  </StackPanel>
+                  <TextBox Text="{Binding EditorSafetyFloor, UpdateSourceTrigger=LostFocus, StringFormat=0.##}"
+                           Style="{StaticResource MonoTextBox}"
+                           AutomationProperties.Name="Minimum Safety Speed Percent" />
+                </StackPanel>
+              </UniformGrid>
+            </StackPanel>
+          </Border>
+        </ScrollViewer>
+      </Grid>
     </Grid>
   </Grid>
 </UserControl>

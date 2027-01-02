@@ -105,7 +105,7 @@ public sealed partial class LibraryViewModel : ObservableObject
 
         _comp.ProfileStore.SaveProfile(profile);
         _applyProfile(profile);
-        StatusNotice = $"Applied '{preset.Name}' live across all synced devices.";
+        StatusNotice = $"Applied '{preset.Name}' across all synced devices.";
     }
 
     [RelayCommand]
@@ -113,10 +113,10 @@ public sealed partial class LibraryViewModel : ObservableObject
     {
         if (preset is null) return;
         ApplyPreset(preset);
-        StatusNotice = $"Applied '{preset.Name}' — writing onboard ROM...";
+        StatusNotice = $"Applied '{preset.Name}'. Saving to onboard device memory...";
         var results = await Task.Run(() => _comp.LightingPipeline.SaveAllToHardwareMemory());
         var okCount = results.Count(kv => kv.Value.Success);
-        StatusNotice = $"Applied '{preset.Name}' and wrote onboard ROM on {okCount}/{results.Count} supported device(s).";
+        StatusNotice = $"Applied '{preset.Name}' and saved startup lighting on {okCount} of {results.Count} supported device(s).";
     }
 
     [RelayCommand]
