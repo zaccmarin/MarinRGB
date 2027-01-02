@@ -41,6 +41,8 @@ public interface IHidDeviceDescriptor
     int MaxInputReportLength { get; }
     int MaxOutputReportLength { get; }
     int MaxFeatureReportLength { get; }
+    int UsagePage => 0;
+    int Usage => 0;
 }
 
 public interface IHidDeviceStream : IDisposable

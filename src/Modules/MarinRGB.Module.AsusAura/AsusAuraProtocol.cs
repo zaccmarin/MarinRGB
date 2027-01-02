@@ -143,9 +143,11 @@ public static class AsusAuraProtocol
         buf[0] = CmdPrefix;
         buf[1] = CmdSetEffectColor;
         buf[2] = effectChannel;
-        buf[3] = 0xFF;
-        buf[4] = 0x00;
-        var count = Math.Min((int)ledCount, 19);
+        var count = Math.Clamp((int)ledCount, 1, 19);
+        // 16-bit little-endian LED enable bitmask covering all written LEDs (up to 16 mask bits).
+        var mask = count >= 16 ? (ushort)0xFFFF : (ushort)((1u << count) - 1u);
+        buf[3] = (byte)(mask & 0xFF);
+        buf[4] = (byte)(mask >> 8);
         for (var i = 0; i < count; i++)
         {
             var offset = 5 + (i * 3);

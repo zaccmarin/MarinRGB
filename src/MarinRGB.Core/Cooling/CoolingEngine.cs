@@ -16,10 +16,13 @@ public sealed class CoolingEngine : IDisposable
     private readonly IClock _clock;
     private readonly IEngineEventBus _eventBus;
     private readonly FanCurveEvaluator _evaluator;
+    private readonly bool _ownsProviders;
     private readonly object _gate = new();
+    private readonly object _hardwareGate = new();
     private readonly CancellationTokenSource _cts = new();
     private Task? _pollTask;
     private DateTimeOffset _lastTickUtc;
+    private long _configVersion;
     private bool _muted;
     private bool _disposed;
 
@@ -40,13 +43,15 @@ public sealed class CoolingEngine : IDisposable
         IFanControlProvider? fanProvider,
         IClock clock,
         IEngineEventBus eventBus,
-        IFanSafetyPolicy? safetyPolicy = null)
+        IFanSafetyPolicy? safetyPolicy = null,
+        bool ownsProviders = true)
     {
         _telemetryProvider = telemetryProvider;
         _fanProvider = fanProvider;
         _clock = clock;
         _eventBus = eventBus;
         _evaluator = new FanCurveEvaluator(safetyPolicy);
+        _ownsProviders = ownsProviders;
         _lastTickUtc = _clock.UtcNow;
 
         AppDomain.CurrentDomain.ProcessExit += OnProcessExit;
@@ -89,6 +94,7 @@ public sealed class CoolingEngine : IDisposable
         lock (_gate)
         {
             _muted = muted;
+            _configVersion++;
         }
         if (muted)
         {
@@ -135,14 +141,18 @@ public sealed class CoolingEngine : IDisposable
             }
 
             _configs = nextConfigs;
+            _configVersion++;
         }
 
         if (toRestore is not null && _fanProvider is { IsAvailable: true })
         {
-            foreach (var controlId in toRestore)
+            lock (_hardwareGate)
             {
-                try { _fanProvider.RestoreDefault(controlId); }
-                catch { }
+                foreach (var controlId in toRestore)
+                {
+                    try { _fanProvider.RestoreDefault(controlId); }
+                    catch { }
+                }
             }
         }
     }
@@ -153,6 +163,7 @@ public sealed class CoolingEngine : IDisposable
         lock (_gate)
         {
             _configs[config.ControlId] = config.Clone();
+            _configVersion++;
             if (!config.Enabled || config.Mode == FanControlMode.BiosAuto)
             {
                 restore = true;
@@ -163,15 +174,22 @@ public sealed class CoolingEngine : IDisposable
 
         if (restore && _fanProvider is { IsAvailable: true })
         {
-            try { _fanProvider.RestoreDefault(config.ControlId); }
-            catch { }
+            lock (_hardwareGate)
+            {
+                try { _fanProvider.RestoreDefault(config.ControlId); }
+                catch { }
+            }
         }
     }
 
     public void Start()
     {
-        if (_pollTask is not null) return;
-        _pollTask = Task.Run(() => PollLoopAsync(_cts.Token));
+        lock (_gate)
+        {
+            ObjectDisposedException.ThrowIf(_disposed, this);
+            if (_pollTask is not null) return;
+            _pollTask = Task.Run(() => PollLoopAsync(_cts.Token));
+        }
     }
 
     public TelemetrySnapshot PollAndEvaluateOnce(double? forcedDeltaSeconds = null)
@@ -187,6 +205,7 @@ public sealed class CoolingEngine : IDisposable
         }
 
         TelemetrySnapshot snapshot;
+        var telemetryFaulted = false;
         if (muted || _telemetryProvider is null)
         {
             snapshot = TelemetrySnapshot.Empty(muted ? "Cooling module muted" : "No telemetry module");
@@ -199,6 +218,7 @@ public sealed class CoolingEngine : IDisposable
             }
             catch (Exception ex)
             {
+                telemetryFaulted = true;
                 snapshot = TelemetrySnapshot.Empty($"Telemetry error: {ex.Message}");
                 _eventBus.Publish(new SafetyTripEvent(
                     _telemetryProvider.ModuleId,
@@ -210,17 +230,19 @@ public sealed class CoolingEngine : IDisposable
         }
 
         FanCurveConfig[]? activeConfigs = null;
+        long snapshotVersion;
         lock (_gate)
         {
             _latestSnapshot = snapshot;
-            if (!_muted && _fanProvider is { IsAvailable: true } && _configs.Count > 0)
+            snapshotVersion = _configVersion;
+            if (!telemetryFaulted && !_muted && !_disposed && _fanProvider is { IsAvailable: true } && _configs.Count > 0)
             {
                 // Shallow snapshot is safe because configs stored in _configs are cloned on write and never mutated in place.
                 activeConfigs = _configs.Values.ToArray();
             }
         }
 
-        if (activeConfigs is not null && _fanProvider is { IsAvailable: true })
+        if (!telemetryFaulted && activeConfigs is not null && _fanProvider is { IsAvailable: true })
         {
             var batch = new List<(string ControlId, double DutyPercent)>(activeConfigs.Length);
             foreach (var cfg in activeConfigs)
@@ -230,42 +252,59 @@ public sealed class CoolingEngine : IDisposable
                     continue;
                 }
 
-                double? temp = snapshot.TemperaturesC.TryGetValue(cfg.SensorId, out var t) ? t : null;
+                double? temp = snapshot.TemperaturesC.TryGetValue(cfg.SensorId, out var t) && double.IsFinite(t)
+                    ? t
+                    : null;
                 var duty = _evaluator.EvaluateNextDuty(cfg, temp, dt);
                 batch.Add((cfg.ControlId, duty));
             }
 
             if (batch.Count > 0)
             {
-                var errors = _fanProvider.SetDutiesBatch(batch);
-                HashSet<string>? failedIds = null;
-
-                if (errors.Count > 0)
+                lock (_hardwareGate)
                 {
-                    failedIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-                    foreach (var (controlId, ex) in errors)
+                    bool stillValid;
+                    lock (_gate)
                     {
-                        failedIds.Add(controlId);
-                        _eventBus.Publish(new SafetyTripEvent(
-                            controlId,
-                            $"PWM write failed: {ex.Message}",
-                            "Restored header to BIOS Auto",
-                            now));
-                        try { _fanProvider.RestoreDefault(controlId); } catch { }
+                        stillValid = !_muted && !_disposed && _configVersion == snapshotVersion;
                     }
-                }
 
-                lock (_gate)
-                {
-                    foreach (var (controlId, duty) in batch)
+                    if (stillValid)
                     {
-                        if (failedIds is not null && failedIds.Contains(controlId))
+                        var errors = _fanProvider.SetDutiesBatch(batch);
+                        HashSet<string>? failedIds = null;
+
+                        if (errors.Count > 0)
                         {
-                            _targetDuties.Remove(controlId);
+                            failedIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                            foreach (var (controlId, ex) in errors)
+                            {
+                                failedIds.Add(controlId);
+                                _eventBus.Publish(new SafetyTripEvent(
+                                    controlId,
+                                    $"PWM write failed: {ex.Message}",
+                                    "Restored header to BIOS Auto",
+                                    now));
+                                try { _fanProvider.RestoreDefault(controlId); } catch { }
+                            }
                         }
-                        else
+
+                        lock (_gate)
                         {
-                            _targetDuties[controlId] = duty;
+                            if (!_muted && !_disposed && _configVersion == snapshotVersion)
+                            {
+                                foreach (var (controlId, duty) in batch)
+                                {
+                                    if (failedIds is not null && failedIds.Contains(controlId))
+                                    {
+                                        _targetDuties.Remove(controlId);
+                                    }
+                                    else
+                                    {
+                                        _targetDuties[controlId] = duty;
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -278,17 +317,21 @@ public sealed class CoolingEngine : IDisposable
 
     public void RestoreAllToBiosAuto()
     {
-        lock (_gate)
+        lock (_hardwareGate)
         {
-            _targetDuties.Clear();
-            _evaluator.ResetAll();
-        }
+            lock (_gate)
+            {
+                _configVersion++;
+                _targetDuties.Clear();
+                _evaluator.ResetAll();
+            }
 
-        try
-        {
-            _fanProvider?.RestoreAllDefaults();
+            try
+            {
+                _fanProvider?.RestoreAllDefaults();
+            }
+            catch { }
         }
-        catch { }
     }
 
     public static TelemetrySnapshot EnrichWithVirtualSensors(TelemetrySnapshot raw)
@@ -297,13 +340,16 @@ public sealed class CoolingEngine : IDisposable
 
         double? cpuTemp = null;
         double? gpuTemp = null;
-        var hasVirtual = false;
 
         foreach (var s in raw.TemperatureSensors)
         {
             if (s.SensorId.Equals(VirtualMaxCpuGpuId, StringComparison.OrdinalIgnoreCase))
             {
-                hasVirtual = true;
+                continue;
+            }
+            if (!double.IsFinite(s.CurrentTempC))
+            {
+                continue;
             }
             if (cpuTemp is null && s.Group.Equals("CPU", StringComparison.OrdinalIgnoreCase))
             {
@@ -321,15 +367,22 @@ public sealed class CoolingEngine : IDisposable
         }
 
         var temps = new Dictionary<string, double>(raw.TemperaturesC, StringComparer.OrdinalIgnoreCase);
-        var sensors = new List<TemperatureSensorInfo>(raw.TemperatureSensors.Count + (hasVirtual ? 0 : 1));
-        var maxVal = Math.Max(cpuTemp ?? double.MinValue, gpuTemp ?? double.MinValue);
+        var maxVal = cpuTemp.HasValue && gpuTemp.HasValue
+            ? Math.Max(cpuTemp.Value, gpuTemp.Value)
+            : (cpuTemp ?? gpuTemp!.Value);
         temps[VirtualMaxCpuGpuId] = maxVal;
 
-        if (!hasVirtual)
+        var sensors = new List<TemperatureSensorInfo>(raw.TemperatureSensors.Count + 1)
         {
-            sensors.Add(new TemperatureSensorInfo(VirtualMaxCpuGpuId, "Max (CPU, GPU)", "Virtual", maxVal, IsVirtual: true));
+            new(VirtualMaxCpuGpuId, "Max (CPU, GPU)", "Virtual", maxVal, IsVirtual: true)
+        };
+        foreach (var s in raw.TemperatureSensors)
+        {
+            if (!s.SensorId.Equals(VirtualMaxCpuGpuId, StringComparison.OrdinalIgnoreCase))
+            {
+                sensors.Add(s);
+            }
         }
-        sensors.AddRange(raw.TemperatureSensors);
 
         return raw with
         {
@@ -342,11 +395,11 @@ public sealed class CoolingEngine : IDisposable
     {
         while (!ct.IsCancellationRequested)
         {
+            int delayMs;
+            lock (_gate) { delayMs = _pollIntervalMs; }
             try
             {
                 PollAndEvaluateOnce();
-                int delayMs;
-                lock (_gate) { delayMs = _pollIntervalMs; }
                 await _clock.Delay(TimeSpan.FromMilliseconds(delayMs), ct).ConfigureAwait(false);
             }
             catch (OperationCanceledException)
@@ -356,6 +409,14 @@ public sealed class CoolingEngine : IDisposable
             catch (Exception ex)
             {
                 _eventBus.Publish(new DiagnosticLogEvent(DiagnosticSeverity.Error, "CoolingEngine", ex.Message, _clock.UtcNow));
+                try
+                {
+                    await _clock.Delay(TimeSpan.FromMilliseconds(Math.Max(500, delayMs)), ct).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException)
+                {
+                    break;
+                }
             }
         }
     }
@@ -367,19 +428,28 @@ public sealed class CoolingEngine : IDisposable
 
     public void Dispose()
     {
-        if (_disposed) return;
-        _disposed = true;
+        Task? pollTask;
+        lock (_gate)
+        {
+            if (_disposed) return;
+            _disposed = true;
+            _configVersion++;
+            pollTask = _pollTask;
+        }
         AppDomain.CurrentDomain.ProcessExit -= OnProcessExit;
         _cts.Cancel();
-        if (_pollTask is not null)
+        if (pollTask is not null)
         {
-            try { _pollTask.Wait(TimeSpan.FromSeconds(1)); } catch { }
+            try { pollTask.Wait(TimeSpan.FromSeconds(1)); } catch { }
         }
         RestoreAllToBiosAuto();
-        try { _fanProvider?.Dispose(); } catch { }
-        if (!ReferenceEquals(_telemetryProvider, _fanProvider))
+        if (_ownsProviders)
         {
-            try { _telemetryProvider?.Dispose(); } catch { }
+            try { _fanProvider?.Dispose(); } catch { }
+            if (!ReferenceEquals(_telemetryProvider, _fanProvider))
+            {
+                try { _telemetryProvider?.Dispose(); } catch { }
+            }
         }
         _cts.Dispose();
     }

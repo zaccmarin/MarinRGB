@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Security;
 using System.Security.Principal;
 using System.Text;
+using System.Xml.Linq;
 using MarinRGB.Abstractions.Contracts;
 
 namespace MarinRGB.Core.SystemIntegration;
@@ -27,12 +28,49 @@ public sealed class StartupManager
     {
         try
         {
-            var args = enabled
-                ? $"/Create /TN \"{AutoStartTaskName}\" /TR \"\\\"{exePath}\\\" --minimized --elevated-task\" /SC ONLOGON /RL HIGHEST /F"
-                : $"/Delete /TN \"{AutoStartTaskName}\" /F";
+            if (!enabled)
+            {
+                if (IsProcessElevated())
+                {
+                    return RunSchtasks($"/Delete /TN \"{AutoStartTaskName}\" /F", false, out message,
+                        "Auto-start at Windows logon removed.");
+                }
 
-            return RunSchtasks(args, elevatedIfNeeded: !IsProcessElevated(), out message,
-                enabled ? "Auto-start at Windows logon enabled (elevated, minimized)." : "Auto-start at Windows logon removed.");
+                var deleteScript = $"& schtasks /Delete /TN {PsLiteral(AutoStartTaskName)} /F; exit $LASTEXITCODE";
+                var deleted = RunElevatedPowerShell(deleteScript, out var delErr);
+                message = deleted ? "Auto-start at Windows logon removed." : (string.IsNullOrWhiteSpace(delErr) ? "Failed to remove auto-start task." : delErr);
+                return deleted;
+            }
+
+            if (string.IsNullOrWhiteSpace(exePath))
+            {
+                message = "Executable path is empty.";
+                return false;
+            }
+
+            var resolvedUser = ResolveTargetUser(null);
+            var xml = BuildTaskXml(
+                description: "Starts MarinRGB elevated and minimized at Windows logon.",
+                userId: resolvedUser,
+                exePath: exePath,
+                arguments: "--minimized --elevated-task",
+                includeLogonTrigger: true);
+
+            if (IsProcessElevated())
+            {
+                var ok = RegisterTaskXmlElevated(AutoStartTaskName, xml, out var err);
+                message = ok ? "Auto-start at Windows logon enabled (elevated, minimized)." : err;
+                return ok;
+            }
+
+            // Embed XML directly in base64 -EncodedCommand and stage inside %SystemRoot%\Temp inside the elevated
+            // PowerShell process to eliminate %TEMP% TOCTOU race conditions and shell-quoting vulnerabilities.
+            var psCmd = BuildElevatedXmlRegisterScript([(AutoStartTaskName, xml)]);
+            var created = RunElevatedPowerShell(psCmd, out var psErr);
+            message = created
+                ? "Auto-start at Windows logon enabled (elevated, minimized)."
+                : (string.IsNullOrWhiteSpace(psErr) ? "Could not enable auto-start task." : psErr);
+            return created;
         }
         catch (Exception ex)
         {
@@ -52,65 +90,59 @@ public sealed class StartupManager
         {
             if (enabled)
             {
-                var resolvedUser = ResolveTargetUser(targetUser);
-                var launchXmlPath = Path.Combine(Path.GetTempPath(), $"marinrgb-hp-{Guid.NewGuid():N}.xml");
-                var autoStartXmlPath = Path.Combine(Path.GetTempPath(), $"marinrgb-auto-{Guid.NewGuid():N}.xml");
+                if (string.IsNullOrWhiteSpace(exePath))
+                {
+                    message = "Executable path is empty.";
+                    return false;
+                }
 
-                File.WriteAllText(launchXmlPath, BuildTaskXml(
+                var resolvedUser = ResolveTargetUser(targetUser);
+                var launchXml = BuildTaskXml(
                     description: "Launches MarinRGB elevated without repeating UAC prompts.",
                     userId: resolvedUser,
                     exePath: exePath,
                     arguments: "--elevated-task",
-                    includeLogonTrigger: false), Encoding.Unicode);
+                    includeLogonTrigger: false);
 
-                if (alsoEnableAutoStart)
-                {
-                    File.WriteAllText(autoStartXmlPath, BuildTaskXml(
+                var autoStartXml = alsoEnableAutoStart
+                    ? BuildTaskXml(
                         description: "Starts MarinRGB elevated and minimized at Windows logon.",
                         userId: resolvedUser,
                         exePath: exePath,
                         arguments: "--minimized --elevated-task",
-                        includeLogonTrigger: true), Encoding.Unicode);
-                }
+                        includeLogonTrigger: true)
+                    : null;
 
-                try
+                bool ok;
+                string err;
+                if (IsProcessElevated())
                 {
-                    bool ok;
-                    string err;
-                    if (IsProcessElevated())
+                    ok = RegisterTaskXmlElevated(HighPriorityLaunchTaskName, launchXml, out err);
+                    if (ok && autoStartXml is not null)
                     {
-                        ok = RunSchtasks($"/Create /TN \"{HighPriorityLaunchTaskName}\" /XML \"{launchXmlPath}\" /F", false, out err, "OK");
-                        if (ok && alsoEnableAutoStart)
-                        {
-                            RunSchtasks($"/Create /TN \"{AutoStartTaskName}\" /XML \"{autoStartXmlPath}\" /F", false, out _, "OK");
-                        }
+                        ok = RegisterTaskXmlElevated(AutoStartTaskName, autoStartXml, out err);
                     }
-                    else
-                    {
-                        // Single-quoted paths inside PowerShell script encoded as UTF-16LE Base64 (-EncodedCommand)
-                        // eliminate shell injection and quoting issues with special characters in usernames/paths.
-                        static string PsLiteral(string s) => "'" + s.Replace("'", "''") + "'";
-                        var psCmd = alsoEnableAutoStart
-                            ? $"& schtasks /Create /TN {PsLiteral(HighPriorityLaunchTaskName)} /XML {PsLiteral(launchXmlPath)} /F; " +
-                              $"& schtasks /Create /TN {PsLiteral(AutoStartTaskName)} /XML {PsLiteral(autoStartXmlPath)} /F"
-                            : $"& schtasks /Create /TN {PsLiteral(HighPriorityLaunchTaskName)} /XML {PsLiteral(launchXmlPath)} /F";
-
-                        ok = RunElevatedPowerShell(psCmd, out err);
-                    }
-
-                    if (ok && IsHighPriorityEnabled())
-                    {
-                        message = "High Priority enabled. MarinRGB will now launch with full hardware & fan control without asking for UAC.";
-                        return true;
-                    }
-                    message = string.IsNullOrWhiteSpace(err) ? "High Priority setup was cancelled or failed." : err;
-                    return false;
                 }
-                finally
+                else
                 {
-                    try { File.Delete(launchXmlPath); } catch { }
-                    try { if (File.Exists(autoStartXmlPath)) File.Delete(autoStartXmlPath); } catch { }
+                    var tasks = new List<(string Name, string Xml)> { (HighPriorityLaunchTaskName, launchXml) };
+                    if (autoStartXml is not null)
+                    {
+                        tasks.Add((AutoStartTaskName, autoStartXml));
+                    }
+
+                    var psCmd = BuildElevatedXmlRegisterScript(tasks);
+                    ok = RunElevatedPowerShell(psCmd, out err);
                 }
+
+                if (ok && IsHighPriorityEnabled())
+                {
+                    message = "High Priority enabled. MarinRGB will now launch with full hardware & fan control without asking for UAC.";
+                    return true;
+                }
+
+                message = string.IsNullOrWhiteSpace(err) ? "High Priority setup was cancelled or failed." : err;
+                return false;
             }
             else
             {
@@ -122,8 +154,8 @@ public sealed class StartupManager
                     return true;
                 }
 
-                var psCmd = $"& schtasks /Delete /TN '{HighPriorityLaunchTaskName}' /F 2>$null; " +
-                            $"& schtasks /Delete /TN '{AutoStartTaskName}' /F 2>$null; exit 0";
+                var psCmd = $"& schtasks /Delete /TN {PsLiteral(HighPriorityLaunchTaskName)} /F 2>$null; " +
+                            $"& schtasks /Delete /TN {PsLiteral(AutoStartTaskName)} /F 2>$null; exit 0";
                 var ok = RunElevatedPowerShell(psCmd, out var err);
                 message = ok ? "Removed High Priority tasks." : err;
                 return ok;
@@ -136,12 +168,12 @@ public sealed class StartupManager
         }
     }
 
-    private static string ResolveTargetUser(string? targetUser)
+    internal static string ResolveTargetUser(string? targetUser)
     {
         if (!string.IsNullOrWhiteSpace(targetUser))
         {
             var cleaned = targetUser.Trim().TrimStart('\\');
-            if (!string.IsNullOrWhiteSpace(cleaned))
+            if (!string.IsNullOrWhiteSpace(cleaned) && !IsSystemAccount(cleaned))
             {
                 return cleaned;
             }
@@ -150,8 +182,7 @@ public sealed class StartupManager
         try
         {
             using var id = WindowsIdentity.GetCurrent();
-            if (!string.IsNullOrWhiteSpace(id.Name) &&
-                !id.Name.Equals(@"NT AUTHORITY\SYSTEM", StringComparison.OrdinalIgnoreCase))
+            if (!string.IsNullOrWhiteSpace(id.Name) && !IsSystemAccount(id.Name))
             {
                 return id.Name;
             }
@@ -159,6 +190,60 @@ public sealed class StartupManager
         catch { }
 
         return string.Empty;
+    }
+
+    private static bool IsSystemAccount(string accountName)
+    {
+        if (accountName.Equals("SYSTEM", StringComparison.OrdinalIgnoreCase) ||
+            accountName.Equals(@"NT AUTHORITY\SYSTEM", StringComparison.OrdinalIgnoreCase) ||
+            accountName.EndsWith(@"\SYSTEM", StringComparison.OrdinalIgnoreCase) ||
+            accountName.EndsWith("$", StringComparison.Ordinal))
+        {
+            return true;
+        }
+        return false;
+    }
+
+    private static string PsLiteral(string s) => "'" + s.Replace("'", "''") + "'";
+
+    private static bool RegisterTaskXmlElevated(string taskName, string xml, out string error)
+    {
+        var adminTempDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "Temp");
+        var dir = Directory.Exists(adminTempDir) ? adminTempDir : Path.GetTempPath();
+        var xmlPath = Path.Combine(dir, $"marinrgb-task-{Guid.NewGuid():N}.xml");
+        try
+        {
+            File.WriteAllText(xmlPath, xml, Encoding.Unicode);
+            return RunSchtasks($"/Create /TN \"{taskName}\" /XML \"{xmlPath}\" /F", false, out error, "OK");
+        }
+        finally
+        {
+            try { if (File.Exists(xmlPath)) File.Delete(xmlPath); } catch { }
+        }
+    }
+
+    private static string BuildElevatedXmlRegisterScript(IReadOnlyList<(string Name, string Xml)> tasks)
+    {
+        var sb = new StringBuilder();
+        sb.AppendLine("$ErrorActionPreference = 'Stop'");
+        sb.AppendLine("$dir = Join-Path $env:SystemRoot 'Temp'");
+        sb.AppendLine("$files = @()");
+        sb.AppendLine("try {");
+        for (var i = 0; i < tasks.Count; i++)
+        {
+            var (name, xml) = tasks[i];
+            var b64 = Convert.ToBase64String(Encoding.Unicode.GetBytes(xml));
+            sb.AppendLine($"  $f{i} = Join-Path $dir ('marinrgb-task-' + [guid]::NewGuid().ToString('N') + '.xml')");
+            sb.AppendLine($"  $files += $f{i}");
+            sb.AppendLine($"  [System.IO.File]::WriteAllBytes($f{i}, [System.Convert]::FromBase64String('{b64}'))");
+            sb.AppendLine($"  & schtasks /Create /TN {PsLiteral(name)} /XML $f{i} /F");
+            sb.AppendLine("  if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }");
+        }
+        sb.AppendLine("} finally {");
+        sb.AppendLine("  foreach ($f in $files) { if (Test-Path $f) { Remove-Item $f -Force -ErrorAction SilentlyContinue } }");
+        sb.AppendLine("}");
+        sb.AppendLine("exit 0");
+        return sb.ToString();
     }
 
     private static string BuildTaskXml(string description, string userId, string exePath, string arguments, bool includeLogonTrigger)
@@ -264,15 +349,18 @@ public sealed class StartupManager
         var (exited, exitCode, xml, _) = RunCapturedProcess("schtasks", $"/Query /TN \"{taskName}\" /XML", timeoutMs: 2500);
         if (!exited || exitCode != 0 || string.IsNullOrWhiteSpace(xml)) return false;
 
+        return XmlCommandMatchesExecutable(xml, expectedExePath);
+    }
+
+    internal static bool XmlCommandMatchesExecutable(string xml, string expectedExePath)
+    {
         try
         {
-            const string openTag = "<Command>";
-            const string closeTag = "</Command>";
-            var start = xml.IndexOf(openTag, StringComparison.OrdinalIgnoreCase);
-            var end = xml.IndexOf(closeTag, StringComparison.OrdinalIgnoreCase);
-            if (start < 0 || end <= start) return false;
+            var doc = XDocument.Parse(xml);
+            var cmdElement = doc.Descendants().FirstOrDefault(e => e.Name.LocalName.Equals("Command", StringComparison.OrdinalIgnoreCase));
+            var cmd = cmdElement?.Value.Trim().Trim('"');
+            if (string.IsNullOrWhiteSpace(cmd)) return false;
 
-            var cmd = xml.Substring(start + openTag.Length, end - (start + openTag.Length)).Trim().Trim('"');
             return string.Equals(Path.GetFullPath(cmd), Path.GetFullPath(expectedExePath), StringComparison.OrdinalIgnoreCase);
         }
         catch

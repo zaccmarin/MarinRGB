@@ -74,6 +74,7 @@
                         CornerRadius="{StaticResource RadiusCard}"
                         Cursor="Hand"
                         Focusable="True"
+                        FocusVisualStyle="{x:Null}"
                         AutomationProperties.Name="{Binding DisplayName}">
                   <Border.InputBindings>
                     <MouseBinding MouseAction="LeftClick"
@@ -98,7 +99,7 @@
                         </Trigger>
                         <Trigger Property="IsKeyboardFocused" Value="True">
                           <Setter Property="BorderBrush" Value="{StaticResource AccentBrush}" />
-                          <Setter Property="BorderThickness" Value="1.5" />
+                          <Setter Property="BorderThickness" Value="2" />
                         </Trigger>
                         <DataTrigger Binding="{Binding IsFaulted}" Value="True">
                           <Setter Property="BorderBrush" Value="{StaticResource StatusWarnBrush}" />
@@ -216,19 +217,19 @@
             </StackPanel>
           </Button>
 
-          <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
-            <TextBlock Text="{Binding DeviceAlias}" Style="{StaticResource ViewTitleText}" TextTrimming="CharacterEllipsis" Margin="0,0,10,0" />
-            <TextBlock Text="{Binding DeviceHardwareInfo}" Style="{StaticResource MutedText}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
-          </StackPanel>
+          <Grid Grid.Column="1" VerticalAlignment="Center" Margin="0,0,12,0">
+            <Grid.ColumnDefinitions>
+              <ColumnDefinition Width="Auto" MaxWidth="360" />
+              <ColumnDefinition Width="*" />
+            </Grid.ColumnDefinitions>
+            <TextBlock Grid.Column="0" Text="{Binding DeviceAlias}" Style="{StaticResource ViewTitleText}" TextTrimming="CharacterEllipsis" Margin="0,0,10,0" />
+            <TextBlock Grid.Column="1" Text="{Binding DeviceHardwareInfo}" Style="{StaticResource MutedText}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+          </Grid>
 
-          <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
-            <Button Content="Apply to device" Style="{StaticResource CompactAccentButton}"
-                    Command="{Binding ApplySelectedDeviceCommand}" Margin="0,0,8,0" />
-            <Button Content="Save to Device" Style="{StaticResource CompactRomButton}"
-                    IsEnabled="{Binding DeviceSupportsHardwareSave}"
-                    Command="{Binding SaveSelectedDeviceToHardwareCommand}"
-                    ToolTip="{Binding DeviceHardwareSaveNote}" />
-          </StackPanel>
+          <Button Grid.Column="2" Content="Re-apply" Style="{StaticResource CompactAccentButton}"
+                  Command="{Binding ApplySelectedDeviceCommand}"
+                  ToolTip="Immediately resend lighting state to this device"
+                  VerticalAlignment="Center" />
         </Grid>
       </Border>
 
@@ -237,45 +238,61 @@
 
           <!-- Device Identity Card -->
           <Border Style="{StaticResource SurfaceCard}" Margin="0,0,0,14">
-            <Grid>
-              <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="140" />
-                <ColumnDefinition Width="*" />
-                <ColumnDefinition Width="Auto" />
-              </Grid.ColumnDefinitions>
+            <StackPanel>
+              <Grid>
+                <Grid.ColumnDefinitions>
+                  <ColumnDefinition Width="140" />
+                  <ColumnDefinition Width="*" />
+                  <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
 
-              <Border Grid.Column="0" Height="86" Background="{StaticResource InsetBrush}"
-                      BorderBrush="{StaticResource BorderBrush}" BorderThickness="1"
-                      CornerRadius="{StaticResource RadiusTight}" Margin="0,0,16,0">
-                <controls:HardwareDeviceVisual DeviceId="{Binding SelectedDevice.DeviceId}"
-                                               DeviceName="{Binding SelectedDevice.HardwareName}"
-                                               GlowHex="{Binding DevicePreviewHex}"
-                                               IsPoweredOn="{Binding DeviceEnabled}"
-                                               Margin="10,6" />
-              </Border>
+                <Border Grid.Column="0" Height="86" Background="{StaticResource InsetBrush}"
+                        BorderBrush="{StaticResource BorderBrush}" BorderThickness="1"
+                        CornerRadius="{StaticResource RadiusTight}" Margin="0,0,16,0">
+                  <controls:HardwareDeviceVisual DeviceId="{Binding SelectedDeviceId}"
+                                                 DeviceName="{Binding SelectedDeviceHardwareName}"
+                                                 GlowHex="{Binding DevicePreviewHex}"
+                                                 IsPoweredOn="{Binding DeviceEnabled}"
+                                                 Margin="10,6" />
+                </Border>
 
-              <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="0,0,16,0">
-                <TextBlock Text="Device name" Style="{StaticResource MutedText}" Margin="0,0,0,4" />
-                <TextBox Text="{Binding DeviceAlias, UpdateSourceTrigger=PropertyChanged}"
-                         Tag="Device name"
-                         AutomationProperties.Name="Device Name"
-                         MaxWidth="340" HorizontalAlignment="Left" Width="300"
-                         FontSize="14" FontWeight="SemiBold" Margin="0,0,0,4" />
-                <TextBlock Text="{Binding DeviceHardwareInfo}" Style="{StaticResource MutedText}" TextTrimming="CharacterEllipsis" />
-              </StackPanel>
-
-              <StackPanel Grid.Column="2" VerticalAlignment="Center">
-                <CheckBox Content="Lighting enabled" Style="{StaticResource FlatToggleSwitch}"
-                          IsChecked="{Binding DeviceEnabled, Mode=TwoWay}" Margin="0,0,0,10" />
-                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                  <CheckBox Content="Follow global lighting" Style="{StaticResource FlatToggleSwitch}"
-                            IsChecked="{Binding DeviceSyncWithGlobal, Mode=TwoWay}" Margin="0,0,6,0" />
-                  <controls:HelpHint Title="Follow global lighting"
-                                     Summary="Matches the effect and colour configured on the Lighting tab."
-                                     WhyItMatters="Turn off to assign an independent effect or per-zone colours to this device." />
+                <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="0,0,16,0">
+                  <TextBlock Text="Device name" Style="{StaticResource MutedText}" Margin="0,0,0,4" />
+                  <TextBox Text="{Binding DeviceAlias, UpdateSourceTrigger=PropertyChanged}"
+                           Tag="Device name"
+                           AutomationProperties.Name="Device Name"
+                           MaxWidth="340" HorizontalAlignment="Left" Width="300"
+                           FontSize="14" FontWeight="SemiBold" Margin="0,0,0,4" />
+                  <TextBlock Text="{Binding DeviceHardwareInfo}" Style="{StaticResource MutedText}" TextTrimming="CharacterEllipsis" />
                 </StackPanel>
-              </StackPanel>
-            </Grid>
+
+                <StackPanel Grid.Column="2" VerticalAlignment="Center">
+                  <CheckBox Content="Lighting enabled" Style="{StaticResource FlatToggleSwitch}"
+                            IsChecked="{Binding DeviceEnabled, Mode=TwoWay}" Margin="0,0,0,10" />
+                  <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                    <CheckBox Content="Follow global lighting" Style="{StaticResource FlatToggleSwitch}"
+                              IsChecked="{Binding DeviceSyncWithGlobal, Mode=TwoWay}" Margin="0,0,6,0" />
+                    <controls:HelpHint Title="Follow global lighting"
+                                       Summary="Matches the effect and colour configured on the Lighting tab."
+                                       WhyItMatters="Turn off to assign an independent effect or per-zone colours to this device." />
+                  </StackPanel>
+                </StackPanel>
+              </Grid>
+
+              <!-- Device-level Brightness -->
+              <Grid Margin="0,12,0,0">
+                <Grid.ColumnDefinitions>
+                  <ColumnDefinition Width="Auto" />
+                  <ColumnDefinition Width="*" />
+                  <ColumnDefinition Width="44" />
+                </Grid.ColumnDefinitions>
+                <TextBlock Grid.Column="0" Text="Device brightness" Style="{StaticResource SecondaryText}" FontWeight="SemiBold" Margin="0,0,12,0" />
+                <Slider Grid.Column="1" Minimum="0" Maximum="100" TickFrequency="1" IsSnapToTickEnabled="True"
+                        AutomationProperties.Name="Device Brightness"
+                        Value="{Binding DeviceBrightness, Mode=TwoWay}" />
+                <TextBlock Grid.Column="2" Text="{Binding DeviceBrightness, StringFormat={}{0:0}%}" Style="{StaticResource MonoValueText}" HorizontalAlignment="Right" />
+              </Grid>
+            </StackPanel>
           </Border>
 
           <!-- 2-Column Zone Mapping & Zone Customiser -->
@@ -299,8 +316,8 @@
               </Grid>
 
               <Border Background="{StaticResource PanelBrush}" BorderBrush="{StaticResource BorderBrush}"
-                      BorderThickness="1" CornerRadius="{StaticResource RadiusCard}" Margin="0,0,0,14">
-                <ItemsControl ItemsSource="{Binding SelectedDeviceZones}">
+                      BorderThickness="1" CornerRadius="{StaticResource RadiusCard}" ClipToBounds="True" Margin="0,0,0,14">
+                <ItemsControl ItemsSource="{Binding SelectedDeviceZones}" Margin="0,0,0,-1">
                   <ItemsControl.ItemTemplate>
                     <DataTemplate DataType="{x:Type vm:DeviceZoneItemViewModel}">
                       <Border BorderBrush="{StaticResource BorderBrush}"
@@ -308,6 +325,7 @@
                               Padding="12,9"
                               Cursor="Hand"
                               Focusable="True"
+                              FocusVisualStyle="{x:Null}"
                               AutomationProperties.Name="{Binding DisplayName}">
                         <Border.InputBindings>
                           <MouseBinding MouseAction="LeftClick"
@@ -326,6 +344,10 @@
                             <Style.Triggers>
                               <Trigger Property="IsMouseOver" Value="True">
                                 <Setter Property="Background" Value="{StaticResource ElevatedBrush}" />
+                              </Trigger>
+                              <Trigger Property="IsKeyboardFocused" Value="True">
+                                <Setter Property="Background" Value="{StaticResource ElevatedBrush}" />
+                                <Setter Property="BorderBrush" Value="{StaticResource AccentBrush}" />
                               </Trigger>
                               <DataTrigger Binding="{Binding IsSelected}" Value="True">
                                 <Setter Property="Background" Value="{StaticResource AccentSubtleBrush}" />
@@ -371,43 +393,74 @@
 
                 <Border Style="{StaticResource SurfaceCard}">
                   <ItemsControl ItemsSource="{Binding SelectedModuleControls}">
+                    <ItemsControl.Resources>
+                      <DataTemplate x:Key="ModuleControlSliderTemplate" DataType="{x:Type vm:ModuleControlItemViewModel}">
+                        <Grid>
+                          <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="64" />
+                          </Grid.ColumnDefinitions>
+                          <Slider Grid.Column="0"
+                                  Minimum="{Binding Descriptor.Min}"
+                                  Maximum="{Binding Descriptor.Max}"
+                                  SmallChange="{Binding Descriptor.Step}"
+                                  TickFrequency="{Binding Descriptor.Step}"
+                                  IsSnapToTickEnabled="True"
+                                  AutomationProperties.Name="{Binding Descriptor.Label}"
+                                  Value="{Binding NumericValue, Mode=TwoWay}" />
+                          <TextBlock Grid.Column="1" Text="{Binding FormattedValue}" Style="{StaticResource MonoValueText}" HorizontalAlignment="Right" />
+                        </Grid>
+                      </DataTemplate>
+                      <DataTemplate x:Key="ModuleControlSelectTemplate" DataType="{x:Type vm:ModuleControlItemViewModel}">
+                        <ComboBox ItemsSource="{Binding Descriptor.Options}" DisplayMemberPath="Label" SelectedValuePath="Value"
+                                  SelectedValue="{Binding Value, Mode=TwoWay}"
+                                  AutomationProperties.Name="{Binding Descriptor.Label}" />
+                      </DataTemplate>
+                      <DataTemplate x:Key="ModuleControlToggleTemplate" DataType="{x:Type vm:ModuleControlItemViewModel}">
+                        <CheckBox Style="{StaticResource FlatToggleSwitch}"
+                                  IsChecked="{Binding BoolValue, Mode=TwoWay}"
+                                  AutomationProperties.Name="{Binding Descriptor.Label}" />
+                      </DataTemplate>
+                      <DataTemplate x:Key="ModuleControlNumericTemplate" DataType="{x:Type vm:ModuleControlItemViewModel}">
+                        <TextBox Text="{Binding NumericValue, UpdateSourceTrigger=LostFocus, StringFormat=0.##}"
+                                 Style="{StaticResource MonoTextBox}"
+                                 AutomationProperties.Name="{Binding Descriptor.Label}" />
+                      </DataTemplate>
+                      <DataTemplate x:Key="ModuleControlActionTemplate" DataType="{x:Type vm:ModuleControlItemViewModel}">
+                        <Button Content="{Binding Descriptor.Label}" ToolTip="{Binding Descriptor.ActionHint}"
+                                Command="{Binding TriggerActionCommand}" Style="{StaticResource CompactButton}"
+                                HorizontalAlignment="Left" />
+                      </DataTemplate>
+                    </ItemsControl.Resources>
                     <ItemsControl.ItemTemplate>
                       <DataTemplate DataType="{x:Type vm:ModuleControlItemViewModel}">
                         <StackPanel Margin="0,0,0,10">
                           <TextBlock Text="{Binding Descriptor.Label}" Style="{StaticResource MutedText}" FontWeight="SemiBold"
                                      Visibility="{Binding ShowHeaderLabel, Converter={StaticResource BoolToVis}}"
                                      Margin="0,0,0,4" />
-                          <Grid Visibility="{Binding IsSlider, Converter={StaticResource BoolToVis}}">
-                            <Grid.ColumnDefinitions>
-                              <ColumnDefinition Width="*" />
-                              <ColumnDefinition Width="64" />
-                            </Grid.ColumnDefinitions>
-                            <Slider Grid.Column="0"
-                                    Minimum="{Binding Descriptor.Min}"
-                                    Maximum="{Binding Descriptor.Max}"
-                                    SmallChange="{Binding Descriptor.Step}"
-                                    TickFrequency="{Binding Descriptor.Step}"
-                                    IsSnapToTickEnabled="True"
-                                    AutomationProperties.Name="{Binding Descriptor.Label}"
-                                    Value="{Binding NumericValue, Mode=TwoWay}" />
-                            <TextBlock Grid.Column="1" Text="{Binding FormattedValue}" Style="{StaticResource MonoValueText}" HorizontalAlignment="Right" />
-                          </Grid>
-                          <ComboBox ItemsSource="{Binding Descriptor.Options}" DisplayMemberPath="Label" SelectedValuePath="Value"
-                                    SelectedValue="{Binding Value, Mode=TwoWay}"
-                                    AutomationProperties.Name="{Binding Descriptor.Label}"
-                                    Visibility="{Binding IsSelect, Converter={StaticResource BoolToVis}}" />
-                          <CheckBox Style="{StaticResource FlatToggleSwitch}"
-                                    IsChecked="{Binding BoolValue, Mode=TwoWay}"
-                                    AutomationProperties.Name="{Binding Descriptor.Label}"
-                                    Visibility="{Binding IsToggle, Converter={StaticResource BoolToVis}}" />
-                          <TextBox Text="{Binding NumericValue, UpdateSourceTrigger=LostFocus, StringFormat=0.##}"
-                                   Style="{StaticResource MonoTextBox}"
-                                   AutomationProperties.Name="{Binding Descriptor.Label}"
-                                   Visibility="{Binding IsNumeric, Converter={StaticResource BoolToVis}}" />
-                          <Button Content="{Binding Descriptor.Label}" ToolTip="{Binding Descriptor.ActionHint}"
-                                  Command="{Binding TriggerActionCommand}" Style="{StaticResource CompactButton}"
-                                  HorizontalAlignment="Left"
-                                  Visibility="{Binding IsAction, Converter={StaticResource BoolToVis}}" />
+                          <ContentControl Content="{Binding}" Focusable="False">
+                            <ContentControl.Style>
+                              <Style TargetType="ContentControl">
+                                <Style.Triggers>
+                                  <DataTrigger Binding="{Binding IsSlider}" Value="True">
+                                    <Setter Property="ContentTemplate" Value="{StaticResource ModuleControlSliderTemplate}" />
+                                  </DataTrigger>
+                                  <DataTrigger Binding="{Binding IsSelect}" Value="True">
+                                    <Setter Property="ContentTemplate" Value="{StaticResource ModuleControlSelectTemplate}" />
+                                  </DataTrigger>
+                                  <DataTrigger Binding="{Binding IsToggle}" Value="True">
+                                    <Setter Property="ContentTemplate" Value="{StaticResource ModuleControlToggleTemplate}" />
+                                  </DataTrigger>
+                                  <DataTrigger Binding="{Binding IsNumeric}" Value="True">
+                                    <Setter Property="ContentTemplate" Value="{StaticResource ModuleControlNumericTemplate}" />
+                                  </DataTrigger>
+                                  <DataTrigger Binding="{Binding IsAction}" Value="True">
+                                    <Setter Property="ContentTemplate" Value="{StaticResource ModuleControlActionTemplate}" />
+                                  </DataTrigger>
+                                </Style.Triggers>
+                              </Style>
+                            </ContentControl.Style>
+                          </ContentControl>
                         </StackPanel>
                       </DataTemplate>
                     </ItemsControl.ItemTemplate>
@@ -445,7 +498,7 @@
                                             AutomationProperties.Name="Zone Colour Picker"
                                             Margin="0,0,0,10" />
 
-                  <Grid Margin="0,0,0,10">
+                  <Grid Margin="0,0,0,2">
                     <Grid.ColumnDefinitions>
                       <ColumnDefinition Width="Auto" />
                       <ColumnDefinition Width="82" />
@@ -454,19 +507,20 @@
                     <Border Grid.Column="0" Width="26" Height="26" CornerRadius="4"
                             Background="{Binding ZoneColorHex, Converter={StaticResource HexToBrush}}"
                             BorderBrush="{StaticResource BorderStrongBrush}" BorderThickness="1"
-                            Margin="0,0,6,0" />
+                            Margin="0,0,6,0" VerticalAlignment="Top" />
                     <TextBox Grid.Column="1" Text="{Binding ZoneColorHex, UpdateSourceTrigger=PropertyChanged}"
                              Style="{StaticResource MonoTextBox}"
                              Padding="5,4"
+                             VerticalAlignment="Top"
                              AutomationProperties.Name="Zone Hex Colour"
                              Margin="0,0,6,0" />
                     <ItemsControl Grid.Column="2" ItemsSource="{Binding NamedSwatches}" HorizontalAlignment="Right">
                       <ItemsControl.ItemsPanel>
-                        <ItemsPanelTemplate><StackPanel Orientation="Horizontal" VerticalAlignment="Center" /></ItemsPanelTemplate>
+                        <ItemsPanelTemplate><WrapPanel Orientation="Horizontal" VerticalAlignment="Center" /></ItemsPanelTemplate>
                       </ItemsControl.ItemsPanel>
                       <ItemsControl.ItemTemplate>
                         <DataTemplate DataType="{x:Type vm:NamedColorSwatch}">
-                          <Button Width="20" Height="20" Margin="2,0"
+                          <Button Width="20" Height="20" Margin="2"
                                   Style="{StaticResource SwatchButton}"
                                   Background="{Binding Hex, Converter={StaticResource HexToBrush}}"
                                   ToolTip="{Binding Name}"
@@ -476,19 +530,6 @@
                         </DataTemplate>
                       </ItemsControl.ItemTemplate>
                     </ItemsControl>
-                  </Grid>
-
-                  <Grid Margin="0,2,0,0">
-                    <Grid.ColumnDefinitions>
-                      <ColumnDefinition Width="Auto" />
-                      <ColumnDefinition Width="*" />
-                      <ColumnDefinition Width="42" />
-                    </Grid.ColumnDefinitions>
-                    <TextBlock Grid.Column="0" Text="Brightness" Style="{StaticResource SecondaryText}" FontWeight="SemiBold" Margin="0,0,10,0" />
-                    <Slider Grid.Column="1" Minimum="0" Maximum="100" TickFrequency="1" IsSnapToTickEnabled="True"
-                            AutomationProperties.Name="Device Brightness"
-                            Value="{Binding DeviceBrightness, Mode=TwoWay}" />
-                    <TextBlock Grid.Column="2" Text="{Binding DeviceBrightness, StringFormat={}{0:0}%}" Style="{StaticResource MonoValueText}" HorizontalAlignment="Right" />
                   </Grid>
                 </StackPanel>
               </Border>
@@ -502,13 +543,10 @@
                                        Summary="Stores a static fallback colour inside the controller for BIOS boot." />
                   </StackPanel>
                   <TextBlock Text="{Binding DeviceHardwareSaveNote}" Style="{StaticResource SecondaryText}" TextWrapping="Wrap" Margin="0,0,0,10" />
-                  <UniformGrid Rows="1" Columns="2">
-                    <Button Content="Apply to device" Style="{StaticResource AccentButton}"
-                            Command="{Binding ApplySelectedDeviceCommand}" Margin="0,0,4,0" />
-                    <Button Content="Save to Device" Style="{StaticResource RomWriteButton}"
-                            IsEnabled="{Binding DeviceSupportsHardwareSave}"
-                            Command="{Binding SaveSelectedDeviceToHardwareCommand}" Margin="4,0,0,0" />
-                  </UniformGrid>
+                  <Button Content="Save to Device" Style="{StaticResource RomWriteButton}"
+                          IsEnabled="{Binding CanSaveSelectedDeviceToHardware}"
+                          Command="{Binding SaveSelectedDeviceToHardwareCommand}"
+                          HorizontalAlignment="Left" />
                   <TextBlock Text="{Binding DeviceStatusNotice}" Style="{StaticResource SecondaryText}"
                              Visibility="{Binding DeviceStatusNotice, Converter={StaticResource NotEmptyToVis}}"
                              TextWrapping="Wrap" Margin="0,8,0,0" />

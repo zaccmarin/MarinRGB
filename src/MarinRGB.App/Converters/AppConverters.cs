@@ -124,26 +124,13 @@ public sealed class FriendlyModeNameConverter : IValueConverter
         => Binding.DoNothing;
 }
 
-public sealed class DeviceIdToIconConverter : IValueConverter
+public sealed class InverseBoolConverter : IValueConverter
 {
-    public object? Convert(object? value, Type targetType, object? parameter, CultureInfo culture)
-    {
-        var id = (value as string ?? string.Empty).ToLowerInvariant();
-        var key = id switch
-        {
-            var s when s.Contains("asus") => "IconHwMotherboard",
-            var s when s.Contains("corsair") => "IconHwController",
-            var s when s.Contains("logitech") || s.Contains("tkl") => "IconHwKeyboard",
-            var s when s.Contains("hyperx") || s.Contains("quadcast") => "IconHwMic",
-            var s when s.Contains("razer") || s.Contains("goliathus") => "IconHwMat",
-            var s when s.Contains("radeon") || s.Contains("gpu") => "IconHwGpu",
-            _ => "IconDevices"
-        };
-        return Application.Current?.TryFindResource(key) as Geometry;
-    }
+    public object Convert(object? value, Type targetType, object? parameter, CultureInfo culture)
+        => value is bool b ? !b : true;
 
     public object ConvertBack(object? value, Type targetType, object? parameter, CultureInfo culture)
-        => Binding.DoNothing;
+        => value is bool b ? !b : Binding.DoNothing;
 }
 
 public sealed class BoolToVisibilityConverter : IValueConverter

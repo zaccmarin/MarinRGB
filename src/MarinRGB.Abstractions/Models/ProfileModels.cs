@@ -59,7 +59,7 @@ public sealed class AppSettings
     public bool StartWithWindows { get; set; } = false;
     public bool HasCompletedFirstRunSetup { get; set; } = false;
     public bool DismissedLightingGuide { get; set; } = false;
-    public bool ShowHints { get; set; } = false;
+    public bool ShowHints { get; set; } = true;
     public bool PreferAdvancedCooling { get; set; } = false;
     public int TelemetryPollIntervalMs { get; set; } = 1000;
     public int TargetFrameRateHz { get; set; } = 25;

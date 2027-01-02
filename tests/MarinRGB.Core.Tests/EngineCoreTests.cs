@@ -41,6 +41,7 @@ internal sealed class FakeRgbDevice : IRgbDevice
 
     public int ApplyCount { get; private set; }
     public RenderFrame? LastFrame { get; private set; }
+    public RgbColor? LastSavedHardwareColor { get; private set; }
     public Exception? ThrowOnApply { get; set; }
 
     public void Connect() => IsConnected = true;
@@ -55,13 +56,37 @@ internal sealed class FakeRgbDevice : IRgbDevice
 
     public bool TrySaveHardwareFallback(RgbColor staticColor, double brightness, out string statusMessage)
     {
+        LastSavedHardwareColor = staticColor;
         statusMessage = "saved";
         return Capabilities.SupportsHardwareSave;
     }
 
     public void UpdateModuleSetting(string key, string value) { }
-    public bool ExecuteAction(string actionKey, out string statusMessage) { statusMessage = ""; return false; }
+    public bool ExecuteAction(string actionKey, out string statusMessage) { statusMessage = "ok"; return true; }
     public void Dispose() => Disconnect();
+}
+
+internal sealed class FakeTelemetryProvider : ITelemetryProvider
+{
+    public string ModuleId => "fake-telemetry";
+    public string DisplayName => "Fake Telemetry";
+    public bool IsAvailable => true;
+    public DeviceFailureKind FailureKind => DeviceFailureKind.None;
+    public string? StatusMessage => "OK";
+    public Func<TelemetrySnapshot>? OnPoll { get; set; }
+    public void Initialize() { }
+    public TelemetrySnapshot Poll() => OnPoll is not null ? OnPoll() : TelemetrySnapshot.Empty();
+    public void Dispose() { }
+}
+
+internal sealed class ThrowingEffect : ILightingEffect
+{
+    public string EffectId => "throwing";
+    public string DisplayName => "Throwing";
+    public LightingMode Mode => LightingMode.Rainbow;
+    public bool IsAnimated => false;
+    public IReadOnlyList<EffectParameterDescriptor> Parameters => Array.Empty<EffectParameterDescriptor>();
+    public RenderFrame Evaluate(EffectContext context, DateTimeOffset nowUtc) => throw new InvalidOperationException("boom");
 }
 
 internal sealed class FakeFanProvider : IFanControlProvider
@@ -98,6 +123,7 @@ public sealed class EngineCoreTests
             Id = "future-mod",
             Name = "Future",
             MinAbstractionsVersion = "2.0.0",
+            AssemblyName = "Fake.Module",
             EntryType = "Fake.Type"
         }, "future/module.json", flags);
         Assert.Equal(ModuleLoadStatus.SkippedIncompatibleAbi, incompatible.Status);
@@ -107,6 +133,7 @@ public sealed class EngineCoreTests
             Id = "disabled-mod",
             Name = "Disabled",
             MinAbstractionsVersion = "1.0.0",
+            AssemblyName = "Fake.Module",
             EntryType = "Fake.Type"
         }, "disabled/module.json", flags);
         Assert.Equal(ModuleLoadStatus.SkippedDisabled, disabled.Status);
@@ -116,6 +143,7 @@ public sealed class EngineCoreTests
             Id = "ok-mod",
             Name = "OK",
             MinAbstractionsVersion = "1.0.0",
+            AssemblyName = "Fake.Module",
             EntryType = "Fake.Type"
         }, "ok/module.json", flags);
         Assert.Equal(ModuleLoadStatus.Loaded, valid.Status);
@@ -579,6 +607,312 @@ public sealed class EngineCoreTests
         finally
         {
             if (Directory.Exists(dir)) Directory.Delete(dir, true);
+        }
+    }
+
+    [Fact]
+    public void ManifestValidator_RejectsUnsafeAssemblyNamesAndNormalizesFourPartVersions()
+    {
+        var validator = new ManifestValidator(new Version(1, 0, 0, 0));
+        var flags = new FeatureFlagsConfig();
+
+        foreach (var bad in new[] { "", "   ", "..\\evil.dll", "../evil", "sub/mod", @"C:\Windows\evil.dll" })
+        {
+            var res = validator.ValidateManifest(new ModuleManifest
+            {
+                Id = "bad-mod",
+                Name = "Bad",
+                MinAbstractionsVersion = "1.0.0",
+                AssemblyName = bad,
+                EntryType = "Fake.Type"
+            }, "bad/module.json", flags);
+            Assert.Equal(ModuleLoadStatus.Failed, res.Status);
+        }
+
+        // 4-part host 1.0.0.0 must equal 3-part manifest 1.0.0 (and vice versa).
+        var ok3 = validator.ValidateManifest(new ModuleManifest
+        {
+            Id = "ok3",
+            Name = "OK3",
+            MinAbstractionsVersion = "1.0.0",
+            AssemblyName = "Valid.Module",
+            EntryType = "Fake.Type"
+        }, "ok3/module.json", flags);
+        Assert.Equal(ModuleLoadStatus.Loaded, ok3.Status);
+
+        var validator3 = new ManifestValidator(new Version(1, 0, 0));
+        var ok4 = validator3.ValidateManifest(new ModuleManifest
+        {
+            Id = "ok4",
+            Name = "OK4",
+            MinAbstractionsVersion = "1.0.0.0",
+            AssemblyName = "Valid.Module",
+            EntryType = "Fake.Type"
+        }, "ok4/module.json", flags);
+        Assert.Equal(ModuleLoadStatus.Loaded, ok4.Status);
+    }
+
+    [Fact]
+    public void CoolingEngine_TelemetryException_RestoresBiosAutoAndSkipsPwmOverwrite()
+    {
+        var fakeFans = new FakeFanProvider();
+        var fakeTelemetry = new FakeTelemetryProvider
+        {
+            OnPoll = () => throw new IOException("PawnIO driver dropped")
+        };
+        var bus = new EngineEventBus();
+        var trips = new List<SafetyTripEvent>();
+        bus.Subscribe<SafetyTripEvent>(trips.Add);
+
+        using var engine = new CoolingEngine(fakeTelemetry, fakeFans, new FakeClock(), bus);
+        engine.ApplyConfigs(new Dictionary<string, FanCurveConfig>
+        {
+            ["fan1"] = new FanCurveConfig { ControlId = "fan1", Enabled = true, Mode = FanControlMode.Curve }
+        });
+
+        engine.PollAndEvaluateOnce(1.0);
+
+        Assert.Single(trips);
+        Assert.True(fakeFans.RestoreAllCount >= 1);
+        // Must NOT overwrite BIOS Auto with fail-safe PWM after tripping to BIOS Auto!
+        Assert.Empty(fakeFans.LastDuty);
+    }
+
+    [Fact]
+    public void CoolingEngine_EnrichWithVirtualSensors_IgnoresNonFiniteAndRefreshesStaleVirtual()
+    {
+        var temps = new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["cpu:0"] = double.NaN,
+            ["gpu:0"] = 62.5,
+            [CoolingEngine.VirtualMaxCpuGpuId] = 99.0 // stale value that must be overwritten
+        };
+        var sensors = new List<TemperatureSensorInfo>
+        {
+            new("cpu:0", "CPU Package", "CPU", double.NaN),
+            new("gpu:0", "GPU Core", "GPU", 62.5)
+        };
+        var fakeTelemetry = new FakeTelemetryProvider
+        {
+            OnPoll = () => new TelemetrySnapshot(
+                DateTimeOffset.UtcNow,
+                temps,
+                new Dictionary<string, double>(),
+                new Dictionary<string, int>(),
+                new Dictionary<string, double>(),
+                sensors,
+                Array.Empty<FanChannelInfo>(),
+                IsAvailable: true,
+                StatusMessage: null)
+        };
+
+        using var engine = new CoolingEngine(fakeTelemetry, null, new FakeClock(), new EngineEventBus());
+        engine.PollAndEvaluateOnce(1.0);
+
+        Assert.Equal(62.5, engine.LatestSnapshot.TemperaturesC[CoolingEngine.VirtualMaxCpuGpuId]);
+    }
+
+    [Fact]
+    public void FanCurveEvaluator_GuardsNonFiniteInputs_AndNeverDropsHotFanOnSensorLoss()
+    {
+        var evaluator = new FanCurveEvaluator();
+        var cpuCfg = new FanCurveConfig
+        {
+            ControlId = "cpu-fan",
+            HardwareName = "Fan #2",
+            Alias = "CPU Cooler",
+            MinSafetyFloorPercent = 0, // CPU hard floor must still enforce 20%
+            StepUpPercentPerSec = 100,
+            StepDownPercentPerSec = 100,
+            Points = [new(30, 5), new(80, 95)]
+        };
+
+        Assert.Equal(20.0, evaluator.EvaluateNextDuty(cpuCfg, 25, 1.0));
+        // Ramp to 95% under heavy load
+        Assert.Equal(95.0, evaluator.EvaluateNextDuty(cpuCfg, 80, 1.0));
+        // Sensor drops out while fan is at 95%: must NOT slow down to 65% failsafe!
+        Assert.Equal(95.0, evaluator.EvaluateNextDuty(cpuCfg, null, 1.0));
+        // Non-finite temperature must also fail safe without returning NaN
+        var nanResult = evaluator.EvaluateNextDuty(cpuCfg, double.NaN, 1.0);
+        Assert.True(double.IsFinite(nanResult) && nanResult >= 95.0);
+
+        // Pump classified via Alias enforces 40% floor and 80% failsafe
+        var aliasPump = new FanCurveConfig
+        {
+            ControlId = "ch-6",
+            HardwareName = "Fan #6",
+            Alias = "AIO Water Pump",
+            MinSafetyFloorPercent = 10,
+            Points = [new(30, 15), new(70, 85)]
+        };
+        Assert.Equal(40.0, evaluator.EvaluateNextDuty(aliasPump, 30, 1.0));
+        Assert.Equal(80.0, evaluator.EvaluateNextDuty(aliasPump, null, 1.0));
+    }
+
+    [Fact]
+    public void ResilientDeviceProxy_NonKeepAliveDevice_RecoversAfterBackoffAndRespectsMuteOnAction()
+    {
+        var clock = new FakeClock();
+        var bus = new EngineEventBus();
+        var dev = new FakeRgbDevice
+        {
+            Capabilities = new DeviceCapabilityDescriptor { KeepAliveIntervalMs = 0 },
+            SafetyLimits = new DeviceSafetyLimits { MinWriteIntervalMs = 0, MaxConsecutiveErrorsBeforeTrip = 1 }
+        };
+
+        using var proxy = new ResilientDeviceProxy(dev, new BusLockProvider(), clock, bus, autoStartWorker: false);
+        var frame = RenderFrame.Uniform(1, clock.UtcNow, RgbColor.Gold, 1);
+
+        // Fail initial write -> enters faulted cooldown
+        dev.ThrowOnApply = new HidIoException(DeviceFailureKind.IoTimeout, "transient");
+        proxy.EnqueueFrame(frame);
+        Assert.False(proxy.TryProcessPendingOrHeartbeat());
+        Assert.True(proxy.IsFaulted);
+
+        // Recover after backoff WITHOUT re-enqueuing any new frame (static lighting scenario)
+        dev.ThrowOnApply = null;
+        clock.UtcNow += TimeSpan.FromSeconds(2);
+        Assert.True(proxy.TryProcessPendingOrHeartbeat());
+        Assert.False(proxy.IsFaulted);
+        Assert.Equal(1, dev.ApplyCount);
+
+        // Next call with no new frame and no keep-alive parks idle (returns false, no extra write)
+        clock.UtcNow += TimeSpan.FromSeconds(5);
+        Assert.False(proxy.TryProcessPendingOrHeartbeat());
+        Assert.Equal(1, dev.ApplyCount);
+
+        // Muted proxy must refuse ExecuteAction
+        proxy.SetMuted(true);
+        Assert.False(proxy.ExecuteAction("identify", out _));
+    }
+
+    [Fact]
+    public void LightingPipeline_SaveAllRespectsDisabledAndZoneOverrides_AndIsolatesEffectErrors()
+    {
+        var clock = new FakeClock();
+        var bus = new EngineEventBus();
+        var effects = new BuiltInEffectsPlugin().CreateEffects()
+            .Where(e => e.Mode != LightingMode.Rainbow)
+            .Concat([new ThrowingEffect()])
+            .ToList();
+        using var pipeline = new LightingPipeline(new BusLockProvider(), clock, bus, effects);
+
+        var disabledDev = new FakeRgbDevice
+        {
+            DeviceId = "dev-disabled",
+            Capabilities = new DeviceCapabilityDescriptor { SupportsHardwareSave = true }
+        };
+        var zoneOverrideDev = new FakeRgbDevice
+        {
+            DeviceId = "dev-zone",
+            Capabilities = new DeviceCapabilityDescriptor { SupportsHardwareSave = true },
+            Zones = [new("z1", "Zone 1", 10, true)]
+        };
+        var throwingDev = new FakeRgbDevice { DeviceId = "dev-throw" };
+        pipeline.ReplaceDevices([disabledDev, zoneOverrideDev, throwingDev]);
+
+        var profile = new AppProfile();
+        profile.GlobalLighting.Mode = LightingMode.Static;
+        profile.GlobalLighting.PrimaryColorHex = "#00FF00";
+        profile.Devices["dev-disabled"] = new DeviceLightingConfig
+        {
+            DeviceId = "dev-disabled",
+            Enabled = false,
+            SyncWithGlobal = true
+        };
+        profile.Devices["dev-zone"] = new DeviceLightingConfig
+        {
+            DeviceId = "dev-zone",
+            Enabled = true,
+            SyncWithGlobal = false,
+            Mode = LightingMode.Static,
+            PrimaryColorHex = "#0000FF",
+            ZoneOverrides = new(StringComparer.OrdinalIgnoreCase)
+            {
+                ["z1"] = new ZoneLightingConfig { ZoneId = "z1", Enabled = true, UseDeviceColor = false, ColorHex = "#FF0000" }
+            }
+        };
+        profile.Devices["dev-throw"] = new DeviceLightingConfig
+        {
+            DeviceId = "dev-throw",
+            Enabled = true,
+            SyncWithGlobal = false,
+            Mode = LightingMode.Rainbow
+        };
+
+        pipeline.ApplyProfile(profile);
+
+        // Throwing effect on dev-throw must not prevent Tick from completing for other devices
+        pipeline.Tick(0.04);
+
+        var saved = pipeline.SaveAllToHardwareMemory();
+        Assert.True(saved["dev-disabled"].Success);
+        Assert.Equal(RgbColor.Black, disabledDev.LastSavedHardwareColor);
+        Assert.True(saved["dev-zone"].Success);
+        Assert.Equal(new RgbColor(255, 0, 0), zoneOverrideDev.LastSavedHardwareColor);
+    }
+
+    [Fact]
+    public void ProfileStore_SyncsFeatureFlagsAndSanitizesDottedReservedNames()
+    {
+        var dir = Path.Combine(Path.GetTempPath(), $"marinrgb-sec-{Guid.NewGuid():N}");
+        var sharedDir = Path.Combine(dir, "shared");
+        try
+        {
+            var store = new ProfileStore(dir);
+            var flags = new FeatureFlagStore(store.FeatureFlagsPath);
+            flags.SetModuleEnabled("razer-chroma", false, ModuleLifecycleMode.RuntimeToggleable);
+
+            var profile = new AppProfile { Name = "CON.backup" };
+            store.SaveProfile(profile);
+            var loaded = store.LoadProfile("CON.backup");
+            Assert.Equal("CON.backup", loaded.Name);
+
+            Assert.True(store.TrySyncToSharedServiceStore(profile, new AppSettings(), sharedDir));
+            var sharedFlagsPath = Path.Combine(sharedDir, "features.json");
+            Assert.True(File.Exists(sharedFlagsPath));
+            var sharedFlags = new FeatureFlagStore(sharedFlagsPath).Load();
+            Assert.False(sharedFlags.Modules["razer-chroma"]);
+        }
+        finally
+        {
+            if (Directory.Exists(dir)) Directory.Delete(dir, true);
+        }
+    }
+
+    [Fact]
+    public void SystemIntegration_ValidatesUserAccountsXmlPathsAndShutdownReset()
+    {
+        // StartupManager must never return SYSTEM or machine accounts
+        Assert.DoesNotContain("SYSTEM", MarinRGB.Core.SystemIntegration.StartupManager.ResolveTargetUser("SYSTEM"), StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("SYSTEM", MarinRGB.Core.SystemIntegration.StartupManager.ResolveTargetUser(@"NT AUTHORITY\SYSTEM"), StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("MYPC$", MarinRGB.Core.SystemIntegration.StartupManager.ResolveTargetUser(@"DOMAIN\MYPC$"), StringComparison.OrdinalIgnoreCase);
+        Assert.Equal(@"DOMAIN\Alice", MarinRGB.Core.SystemIntegration.StartupManager.ResolveTargetUser(@"DOMAIN\Alice"));
+
+        // XML parser must decode XML entities (&amp;) in paths
+        var xml = """
+            <Task xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
+              <Actions><Exec><Command>C:\Apps\R&amp;D\MarinRGB.App.exe</Command></Exec></Actions>
+            </Task>
+            """;
+        Assert.True(MarinRGB.Core.SystemIntegration.StartupManager.XmlCommandMatchesExecutable(xml, @"C:\Apps\R&D\MarinRGB.App.exe"));
+        Assert.False(MarinRGB.Core.SystemIntegration.StartupManager.XmlCommandMatchesExecutable(xml, @"C:\Other\MarinRGB.App.exe"));
+
+        // User profile segment sanitizer rejects traversal & system accounts
+        Assert.False(MarinRGB.Core.SystemIntegration.AppLifecycleSignals.IsSafeUserProfileSegment(".."));
+        Assert.False(MarinRGB.Core.SystemIntegration.AppLifecycleSignals.IsSafeUserProfileSegment(@"..\Windows"));
+        Assert.False(MarinRGB.Core.SystemIntegration.AppLifecycleSignals.IsSafeUserProfileSegment("SYSTEM"));
+        Assert.False(MarinRGB.Core.SystemIntegration.AppLifecycleSignals.IsSafeUserProfileSegment("C:"));
+        Assert.True(MarinRGB.Core.SystemIntegration.AppLifecycleSignals.IsSafeUserProfileSegment("Alice"));
+
+        // StartShutdownListener must reset a stale already-signaled event instead of firing immediately
+        var evtName = $"Local\\MarinRGB.StaleReset.{Guid.NewGuid():N}";
+        using var preHolder = new EventWaitHandle(initialState: true, EventResetMode.ManualReset, evtName);
+        var fired = false;
+        using (MarinRGB.Core.SystemIntegration.AppLifecycleSignals.StartShutdownListener(() => fired = true, evtName))
+        {
+            Thread.Sleep(60);
+            Assert.False(fired);
         }
     }
 }

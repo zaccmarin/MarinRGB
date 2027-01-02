@@ -1,4 +1,5 @@
-using System.Collections.Concurrent;
+using System.Security.AccessControl;
+using System.Security.Principal;
 using MarinRGB.Abstractions.Contracts;
 using MarinRGB.Abstractions.Models;
 
@@ -6,9 +7,10 @@ namespace MarinRGB.Core.Bus;
 
 public sealed class BusLockProvider : IBusLockProvider, IDisposable
 {
-    private readonly ConcurrentDictionary<string, SemaphoreSlim> _localLocks = new(StringComparer.OrdinalIgnoreCase);
-    private readonly ConcurrentDictionary<string, Mutex> _globalMutexes = new(StringComparer.OrdinalIgnoreCase);
-    private bool _disposed;
+    private readonly object _gate = new();
+    private readonly Dictionary<string, SemaphoreSlim> _localLocks = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, Mutex> _globalMutexes = new(StringComparer.OrdinalIgnoreCase);
+    private volatile bool _disposed;
 
     public IDisposable Acquire(BusLockScope scope, string lockKey, TimeSpan timeout)
     {
@@ -23,21 +25,49 @@ public sealed class BusLockProvider : IBusLockProvider, IDisposable
 
     private IDisposable AcquireLocal(string key, TimeSpan timeout)
     {
-        ObjectDisposedException.ThrowIf(_disposed, this);
-        var sem = _localLocks.GetOrAdd(key, static _ => new SemaphoreSlim(1, 1));
-        if (!sem.Wait(timeout))
+        SemaphoreSlim sem;
+        lock (_gate)
+        {
+            ObjectDisposedException.ThrowIf(_disposed, this);
+            if (!_localLocks.TryGetValue(key, out sem!))
+            {
+                sem = new SemaphoreSlim(1, 1);
+                _localLocks[key] = sem;
+            }
+        }
+
+        bool acquired;
+        try
+        {
+            acquired = sem.Wait(timeout);
+        }
+        catch (ObjectDisposedException)
+        {
+            throw new HidIoException(DeviceFailureKind.Disconnected, $"Bus lock provider was disposed while acquiring '{key}'.");
+        }
+
+        if (!acquired)
         {
             throw new HidIoException(DeviceFailureKind.IoTimeout, $"Timed out acquiring local bus lock '{key}'.");
         }
+
         return new SemaphoreLease(sem);
     }
 
     private IDisposable AcquireGlobal(string key, TimeSpan timeout)
     {
-        ObjectDisposedException.ThrowIf(_disposed, this);
-        var mutex = _globalMutexes.GetOrAdd(key, CreateNamedMutex);
+        Mutex mutex;
+        lock (_gate)
+        {
+            ObjectDisposedException.ThrowIf(_disposed, this);
+            if (!_globalMutexes.TryGetValue(key, out mutex!))
+            {
+                mutex = CreateNamedMutex(key);
+                _globalMutexes[key] = mutex;
+            }
+        }
 
-        var acquired = false;
+        bool acquired;
         try
         {
             acquired = mutex.WaitOne(timeout);
@@ -67,36 +97,73 @@ public sealed class BusLockProvider : IBusLockProvider, IDisposable
             ? key
             : $@"Global\MarinRGB.{key.Replace('\\', '_')}";
 
+        var security = CreateCrossProcessMutexSecurity();
         try
         {
-            return new Mutex(false, mutexName);
+            return MutexAcl.Create(initiallyOwned: false, name: mutexName, createdNew: out _, mutexSecurity: security);
         }
         catch (UnauthorizedAccessException)
         {
-            // Fallback to Local namespace if not running elevated, stripping any leading Global\ prefix.
-            var bareKey = key.StartsWith(@"Global\", StringComparison.OrdinalIgnoreCase)
-                ? key[7..]
-                : key;
-            return new Mutex(false, $@"Local\MarinRGB.{bareKey.Replace('\\', '_')}");
+            // Try opening an existing global mutex with synchronize/modify rights before falling back to Local\.
+            if (Mutex.TryOpenExisting(mutexName, out var existing))
+            {
+                return existing;
+            }
+
+            var bareKey = StripNamespacePrefix(key);
+            var localName = $@"Local\MarinRGB.{bareKey.Replace('\\', '_')}";
+            return MutexAcl.Create(initiallyOwned: false, name: localName, createdNew: out _, mutexSecurity: security);
         }
+    }
+
+    private static MutexSecurity CreateCrossProcessMutexSecurity()
+    {
+        var security = new MutexSecurity();
+        security.AddAccessRule(new MutexAccessRule(
+            new SecurityIdentifier(WellKnownSidType.WorldSid, null),
+            MutexRights.Synchronize | MutexRights.Modify,
+            AccessControlType.Allow));
+        security.AddAccessRule(new MutexAccessRule(
+            new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null),
+            MutexRights.FullControl,
+            AccessControlType.Allow));
+        security.AddAccessRule(new MutexAccessRule(
+            new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid, null),
+            MutexRights.FullControl,
+            AccessControlType.Allow));
+        return security;
+    }
+
+    private static string StripNamespacePrefix(string key)
+    {
+        if (key.StartsWith(@"Global\", StringComparison.OrdinalIgnoreCase)) return key[7..];
+        if (key.StartsWith(@"Local\", StringComparison.OrdinalIgnoreCase)) return key[6..];
+        return key;
     }
 
     public void Dispose()
     {
-        if (_disposed) return;
-        _disposed = true;
+        List<SemaphoreSlim> locals;
+        List<Mutex> globals;
+        lock (_gate)
+        {
+            if (_disposed) return;
+            _disposed = true;
+            locals = _localLocks.Values.ToList();
+            globals = _globalMutexes.Values.ToList();
+            _localLocks.Clear();
+            _globalMutexes.Clear();
+        }
 
-        foreach (var sem in _localLocks.Values)
+        foreach (var sem in locals)
         {
             try { sem.Dispose(); } catch { }
         }
-        _localLocks.Clear();
 
-        foreach (var mutex in _globalMutexes.Values)
+        foreach (var mutex in globals)
         {
             try { mutex.Dispose(); } catch { }
         }
-        _globalMutexes.Clear();
     }
 
     private sealed class NoopLease : IDisposable

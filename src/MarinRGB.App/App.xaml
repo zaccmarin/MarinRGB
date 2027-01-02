@@ -8,13 +8,13 @@
         <ResourceDictionary Source="Themes/Theme.xaml" />
       </ResourceDictionary.MergedDictionaries>
 
-      <Visibility x:Key="HelpHintVisibility">Collapsed</Visibility>
+      <Visibility x:Key="HelpHintVisibility">Visible</Visibility>
 
       <conv:HexToBrushConverter x:Key="HexToBrush" />
       <conv:PresetToBrushConverter x:Key="PresetToBrush" />
       <conv:FriendlyModeNameConverter x:Key="FriendlyName" />
-      <conv:DeviceIdToIconConverter x:Key="DeviceIcon" />
       <conv:BoolToVisibilityConverter x:Key="BoolToVis" />
+      <conv:InverseBoolConverter x:Key="InverseBool" />
       <conv:StringNotEmptyToVisibilityConverter x:Key="NotEmptyToVis" />
       <conv:EnumEqualsConverter x:Key="EnumEquals" />
       <conv:PercentFormatConverter x:Key="PercentFormat" />

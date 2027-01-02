@@ -1,5 +1,6 @@
 using System.Collections.ObjectModel;
 using System.IO;
+using System.Windows;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using MarinRGB.Abstractions.Models;
@@ -34,9 +35,12 @@ public sealed partial class LibraryViewModel : ObservableObject
     public ObservableCollection<LightingPreset> Presets { get; } = new();
     public ObservableCollection<SavedProfileRowViewModel> Profiles { get; } = new();
 
-    [ObservableProperty] private string _newProfileName = string.Empty;
+    [ObservableProperty]
+    [NotifyCanExecuteChangedFor(nameof(CreateProfileCommand))]
+    private string _newProfileName = string.Empty;
     [ObservableProperty] private string? _selectedProfileName;
     [ObservableProperty] private string _statusNotice = string.Empty;
+    [ObservableProperty] private bool _isBusy;
 
     public LibraryViewModel(
         CompositionResult comp,
@@ -100,7 +104,11 @@ public sealed partial class LibraryViewModel : ObservableObject
         foreach (var dev in profile.Devices.Values)
         {
             dev.SyncWithGlobal = true;
-            dev.ZoneOverrides.Clear();
+            foreach (var zc in dev.ZoneOverrides.Values)
+            {
+                zc.UseDeviceColor = true;
+                zc.Enabled = true;
+            }
         }
 
         _comp.ProfileStore.SaveProfile(profile);
@@ -111,19 +119,41 @@ public sealed partial class LibraryViewModel : ObservableObject
     [RelayCommand]
     private async Task ApplyPresetAndSaveRomAsync(LightingPreset? preset)
     {
-        if (preset is null) return;
-        ApplyPreset(preset);
-        StatusNotice = $"Applied '{preset.Name}'. Saving to onboard device memory...";
-        var results = await Task.Run(() => _comp.LightingPipeline.SaveAllToHardwareMemory());
-        var okCount = results.Count(kv => kv.Value.Success);
-        StatusNotice = $"Applied '{preset.Name}' and saved startup lighting on {okCount} of {results.Count} supported device(s).";
+        if (preset is null || IsBusy) return;
+        IsBusy = true;
+        try
+        {
+            ApplyPreset(preset);
+            StatusNotice = $"Applied '{preset.Name}'. Saving to onboard device memory...";
+            var results = await Task.Run(() => _comp.LightingPipeline.SaveAllToHardwareMemory());
+            var okCount = results.Count(kv => kv.Value.Success);
+            StatusNotice = $"Applied '{preset.Name}' and saved startup lighting on {okCount} of {results.Count} supported device(s).";
+        }
+        finally
+        {
+            IsBusy = false;
+        }
     }
 
-    [RelayCommand]
+    private bool CanCreateProfile() => !string.IsNullOrWhiteSpace(NewProfileName);
+
+    [RelayCommand(CanExecute = nameof(CanCreateProfile))]
     private void CreateProfile()
     {
         var name = NewProfileName.Trim();
         if (string.IsNullOrEmpty(name)) return;
+
+        if (Profiles.Any(p => p.Name.Equals(name, StringComparison.OrdinalIgnoreCase)))
+        {
+            var confirm = MessageBox.Show(
+                $"A profile named '{name}' already exists. Overwrite it with your current lighting and fan settings?",
+                "Overwrite Profile",
+                MessageBoxButton.YesNo,
+                MessageBoxImage.Question,
+                MessageBoxResult.No);
+            if (confirm != MessageBoxResult.Yes) return;
+        }
+
         var clone = _getCurrentProfile().Clone();
         clone.Name = name;
         _comp.ProfileStore.SaveProfile(clone);
@@ -156,6 +186,15 @@ public sealed partial class LibraryViewModel : ObservableObject
     private void DeleteProfile(string? name)
     {
         if (string.IsNullOrWhiteSpace(name) || Profiles.Count <= 1) return;
+
+        var confirm = MessageBox.Show(
+            $"Delete profile '{name}' permanently? This cannot be undone.",
+            "Delete Profile",
+            MessageBoxButton.YesNo,
+            MessageBoxImage.Warning,
+            MessageBoxResult.No);
+        if (confirm != MessageBoxResult.Yes) return;
+
         _comp.ProfileStore.DeleteProfile(name);
 
         if (name.Equals(_getCurrentProfile().Name, StringComparison.OrdinalIgnoreCase))

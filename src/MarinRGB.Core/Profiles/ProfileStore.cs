@@ -46,7 +46,7 @@ public sealed class ProfileStore
     public static ProfileStore CreateSharedServiceStore() => new(SharedServiceDataDirectory);
 
     /// <summary>
-    /// Best-effort mirror of the active profile and settings into %ProgramData%\MarinRGB
+    /// Best-effort mirror of the active profile, settings, and feature flags into %ProgramData%\MarinRGB
     /// so MarinRGBService (running as LocalSystem) applies the user's latest configuration at boot.
     /// </summary>
     public bool TrySyncToSharedServiceStore(AppProfile profile, AppSettings settings, string? sharedDirOverride = null)
@@ -56,6 +56,30 @@ public sealed class ProfileStore
             var shared = new ProfileStore(sharedDirOverride ?? SharedServiceDataDirectory);
             shared.SaveProfile(profile);
             shared.SaveSettings(settings);
+            TrySyncFeatureFlagsToSharedServiceStore(sharedDirOverride);
+            return true;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    public bool TrySyncFeatureFlagsToSharedServiceStore(string? sharedDirOverride = null)
+    {
+        try
+        {
+            if (!File.Exists(FeatureFlagsPath))
+            {
+                return false;
+            }
+            var shared = new ProfileStore(sharedDirOverride ?? SharedServiceDataDirectory);
+            if (string.Equals(Path.GetFullPath(FeatureFlagsPath), Path.GetFullPath(shared.FeatureFlagsPath), StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+            var json = File.ReadAllText(FeatureFlagsPath);
+            WriteAllTextAtomic(shared.FeatureFlagsPath, json);
             return true;
         }
         catch
@@ -160,7 +184,18 @@ public sealed class ProfileStore
         try
         {
             File.WriteAllText(tempPath, content, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
-            File.Move(tempPath, path, overwrite: true);
+            for (var attempt = 0; ; attempt++)
+            {
+                try
+                {
+                    File.Move(tempPath, path, overwrite: true);
+                    break;
+                }
+                catch (Exception ex) when ((ex is IOException or UnauthorizedAccessException) && attempt < 3)
+                {
+                    Thread.Sleep(30 * (attempt + 1));
+                }
+            }
         }
         catch
         {
@@ -180,7 +215,8 @@ public sealed class ProfileStore
         }
 
         var safe = new string(safeChars).Trim().TrimEnd('.');
-        if (string.IsNullOrWhiteSpace(safe) || safe is "." or ".." || ReservedDeviceNames.Contains(safe))
+        var stem = safe.Split('.')[0];
+        if (string.IsNullOrWhiteSpace(safe) || safe is "." or ".." || ReservedDeviceNames.Contains(stem))
         {
             safe = "Default";
         }

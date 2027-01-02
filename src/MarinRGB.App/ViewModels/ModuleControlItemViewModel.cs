@@ -33,17 +33,36 @@ public sealed partial class ModuleControlItemViewModel : ObservableObject
         Descriptor = descriptor;
         _onChanged = onChanged;
         _onActionAsync = onActionAsync;
-        _value = initialValue;
-        _numericValue = double.TryParse(initialValue, CultureInfo.InvariantCulture, out var d) ? d : descriptor.Min;
+        _value = initialValue ?? string.Empty;
+        var parsedNum = double.TryParse(initialValue, CultureInfo.InvariantCulture, out var d) && double.IsFinite(d)
+            ? Math.Clamp(d, descriptor.Min, descriptor.Max)
+            : descriptor.Min;
+        _numericValue = parsedNum;
         _boolValue = bool.TryParse(initialValue, out var b) && b;
     }
 
-    partial void OnValueChanged(string value) => _onChanged(Descriptor.Key, value);
+    partial void OnValueChanged(string value)
+    {
+        if (value is null) return;
+        _onChanged(Descriptor.Key, value);
+    }
 
     partial void OnNumericValueChanged(double value)
     {
-        OnPropertyChanged(nameof(FormattedValue));
+        if (!double.IsFinite(value))
+        {
+            NumericValue = Descriptor.Min;
+            return;
+        }
+
         var clamped = Math.Clamp(value, Descriptor.Min, Descriptor.Max);
+        if (Math.Abs(clamped - value) > 1e-9)
+        {
+            NumericValue = clamped;
+            return;
+        }
+
+        OnPropertyChanged(nameof(FormattedValue));
         var formatted = Descriptor.Step >= 1.0
             ? ((int)Math.Round(clamped)).ToString(CultureInfo.InvariantCulture)
             : clamped.ToString("0.##", CultureInfo.InvariantCulture);

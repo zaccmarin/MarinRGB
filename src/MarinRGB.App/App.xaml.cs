@@ -1,3 +1,5 @@
+using System.Security.AccessControl;
+using System.Security.Principal;
 using System.Windows;
 using System.Windows.Threading;
 using MarinRGB.Abstractions.Contracts;
@@ -9,10 +11,14 @@ namespace MarinRGB.App;
 
 public partial class App : Application
 {
+    private const string SingleInstanceMutexName = @"Local\MarinRGB.SingleInstance";
     private Mutex? _singleInstanceMutex;
+    private bool _ownsSingleInstanceMutex;
     private IDisposable? _shutdownListener;
+    private IDisposable? _activateListener;
     private MainViewModel? _mainVm;
     private CompositionResult? _composition;
+    private int _handlingFatalCrash;
 
     protected override void OnStartup(StartupEventArgs e)
     {
@@ -38,10 +44,13 @@ public partial class App : Application
             }
         }
 
-        _singleInstanceMutex = new Mutex(true, @"Local\MarinRGB.SingleInstance", out var createdNew);
-        if (!createdNew)
+        if (!TryAcquireSingleInstanceMutex())
         {
-            MessageBox.Show("MarinRGB is already running in the system tray.", "MarinRGB", MessageBoxButton.OK, MessageBoxImage.Information);
+            // Bring the already-running instance to the foreground cleanly instead of showing a blocking alert.
+            if (!AppLifecycleSignals.SignalActivateExistingInstance())
+            {
+                MessageBox.Show("MarinRGB is already running in the system tray.", "MarinRGB", MessageBoxButton.OK, MessageBoxImage.Information);
+            }
             Shutdown(0);
             return;
         }
@@ -83,17 +92,123 @@ public partial class App : Application
             });
         });
 
-        if (!startMinimized)
+        _activateListener = AppLifecycleSignals.StartActivateListener(() =>
+        {
+            Dispatcher.BeginInvoke(() => window.BringToForeground());
+        });
+
+        if (startMinimized)
+        {
+            window.EnsureTrayInitialized();
+        }
+        else
         {
             window.Show();
+        }
+    }
+
+    private bool TryAcquireSingleInstanceMutex()
+    {
+        try
+        {
+            // Grant the current user (elevated and standard tokens), Administrators, and SYSTEM full control
+            // so launching a second unelevated instance while elevated never throws UnauthorizedAccessException.
+            var security = new MutexSecurity();
+            using var identity = WindowsIdentity.GetCurrent();
+            if (identity.User is not null)
+            {
+                security.AddAccessRule(new MutexAccessRule(identity.User, MutexRights.FullControl, AccessControlType.Allow));
+            }
+            security.AddAccessRule(new MutexAccessRule(
+                new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid, null),
+                MutexRights.FullControl, AccessControlType.Allow));
+            security.AddAccessRule(new MutexAccessRule(
+                new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null),
+                MutexRights.FullControl, AccessControlType.Allow));
+
+            _singleInstanceMutex = MutexAcl.Create(
+                initiallyOwned: true,
+                name: SingleInstanceMutexName,
+                createdNew: out var createdNew,
+                mutexSecurity: security);
+
+            if (createdNew)
+            {
+                _ownsSingleInstanceMutex = true;
+                return true;
+            }
+
+            // Handle the handoff window when an exiting instance is handing off to an elevated relaunch.
+            try
+            {
+                if (_singleInstanceMutex.WaitOne(TimeSpan.FromSeconds(3)))
+                {
+                    _ownsSingleInstanceMutex = true;
+                    return true;
+                }
+            }
+            catch (AbandonedMutexException)
+            {
+                _ownsSingleInstanceMutex = true;
+                return true;
+            }
+
+            _singleInstanceMutex.Dispose();
+            _singleInstanceMutex = null;
+            return false;
+        }
+        catch (UnauthorizedAccessException)
+        {
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// Releases the single-instance mutex BEFORE launching an elevated replacement instance,
+    /// then cleanly exits without leaving a ghost tray icon behind.
+    /// </summary>
+    public void ReleaseSingleInstanceForHandoff()
+    {
+        if (_singleInstanceMutex is not null)
+        {
+            if (_ownsSingleInstanceMutex)
+            {
+                try { _singleInstanceMutex.ReleaseMutex(); } catch { }
+                _ownsSingleInstanceMutex = false;
+            }
+            try { _singleInstanceMutex.Dispose(); } catch { }
+            _singleInstanceMutex = null;
+        }
+
+        if (MainWindow is MainWindow mw)
+        {
+            mw.PrepareForForcedExit();
         }
     }
 
     private void OnUnhandledException(object sender, DispatcherUnhandledExceptionEventArgs e)
     {
         try { _composition?.CoolingEngine.RestoreAllToBiosAuto(); } catch { }
-        MessageBox.Show($"Unexpected error (fans restored to BIOS Auto):\n\n{e.Exception.Message}", "MarinRGB", MessageBoxButton.OK, MessageBoxImage.Error);
         e.Handled = true;
+
+        // Guard against re-entrant timer/render crash loops; fail cleanly instead of spamming modal dialogs.
+        if (Interlocked.Exchange(ref _handlingFatalCrash, 1) != 0)
+        {
+            return;
+        }
+
+        MessageBox.Show(
+            $"MarinRGB encountered a fatal error and will now close (fans have been restored to BIOS Auto):\n\n{e.Exception.Message}",
+            "MarinRGB",
+            MessageBoxButton.OK,
+            MessageBoxImage.Error);
+
+        if (MainWindow is MainWindow mw)
+        {
+            mw.PrepareForForcedExit();
+            mw.ShutdownCleanup();
+        }
+        Shutdown(1);
     }
 
     private void OnDomainUnhandledException(object? sender, UnhandledExceptionEventArgs e)
@@ -115,9 +230,23 @@ public partial class App : Application
     {
         AppDomain.CurrentDomain.UnhandledException -= OnDomainUnhandledException;
         TaskScheduler.UnobservedTaskException -= OnUnobservedTaskException;
+        if (MainWindow is MainWindow mw)
+        {
+            try { mw.ShutdownCleanup(); } catch { }
+        }
+        try { _activateListener?.Dispose(); } catch { }
         try { _shutdownListener?.Dispose(); } catch { }
         try { _mainVm?.Dispose(); } catch { }
-        try { _singleInstanceMutex?.Dispose(); } catch { }
+        if (_singleInstanceMutex is not null)
+        {
+            if (_ownsSingleInstanceMutex)
+            {
+                try { _singleInstanceMutex.ReleaseMutex(); } catch { }
+                _ownsSingleInstanceMutex = false;
+            }
+            try { _singleInstanceMutex.Dispose(); } catch { }
+            _singleInstanceMutex = null;
+        }
         base.OnExit(e);
     }
 }

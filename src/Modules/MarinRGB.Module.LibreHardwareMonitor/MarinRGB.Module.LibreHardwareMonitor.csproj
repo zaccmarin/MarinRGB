@@ -5,6 +5,9 @@
     <AssemblyName>MarinRGB.Module.LibreHardwareMonitor</AssemblyName>
   </PropertyGroup>
   <ItemGroup>
+    <InternalsVisibleTo Include="MarinRGB.Modules.Tests" />
+  </ItemGroup>
+  <ItemGroup>
     <ProjectReference Include="..\..\MarinRGB.Abstractions\MarinRGB.Abstractions.csproj" />
     <PackageReference Include="LibreHardwareMonitorLib" Version="0.9.6" />
     <None Update="module.json" CopyToOutputDirectory="Never" CopyToPublishDirectory="Never" />

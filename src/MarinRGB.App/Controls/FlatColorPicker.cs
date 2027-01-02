@@ -1,4 +1,5 @@
 using System.Windows;
+using System.Windows.Automation.Peers;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
@@ -16,11 +17,14 @@ public sealed class FlatColorPicker : UserControl
     private static readonly LinearGradientBrush SaturationOverlayBrush = CreateSaturationOverlay();
     private static readonly LinearGradientBrush ValueOverlayBrush = CreateValueOverlay();
     private static readonly LinearGradientBrush HueSpectrumBrush = CreateHueSpectrum();
+    private static readonly SolidColorBrush DarkMarkerStroke = CreateFrozenBrush(Color.FromArgb(0xCC, 0x00, 0x00, 0x00));
 
     private readonly Grid _svSurface;
+    private readonly Border _svBorder;
+    private readonly Border _hueBorder;
     private readonly SolidColorBrush _hueBaseBrush = new(Color.FromRgb(0xFF, 0xB8, 0x00));
     private readonly Border _hueSurface;
-    private readonly Ellipse _svMarker;
+    private readonly Border _svMarker;
     private readonly Border _hueMarker;
     private bool _draggingSv;
     private bool _draggingHue;
@@ -42,19 +46,28 @@ public sealed class FlatColorPicker : UserControl
     public FlatColorPicker()
     {
         Focusable = true;
+        FocusVisualStyle = null;
 
         var grid = new Grid { MinHeight = 110 };
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(12) });
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(24) });
 
-        _svMarker = new Ellipse
+        // High-contrast double-ring marker (dark outer border + white inner border) visible over both bright and dark colors.
+        _svMarker = new Border
         {
             Width = 14,
             Height = 14,
-            Stroke = Brushes.White,
-            StrokeThickness = 2.0,
-            IsHitTestVisible = false
+            CornerRadius = new CornerRadius(7),
+            BorderBrush = DarkMarkerStroke,
+            BorderThickness = new Thickness(1.5),
+            IsHitTestVisible = false,
+            Child = new Border
+            {
+                CornerRadius = new CornerRadius(6),
+                BorderBrush = Brushes.White,
+                BorderThickness = new Thickness(1.6)
+            }
         };
         var svOverlay = new Canvas { IsHitTestVisible = false };
         svOverlay.Children.Add(_svMarker);
@@ -65,9 +78,9 @@ public sealed class FlatColorPicker : UserControl
         _svSurface.Children.Add(new Rectangle { Fill = ValueOverlayBrush, IsHitTestVisible = false });
         _svSurface.Children.Add(svOverlay);
 
-        var svBorder = new Border
+        _svBorder = new Border
         {
-            BorderBrush = TryFindResource("BorderStrongBrush") as Brush ?? Brushes.Gray,
+            BorderBrush = TryFindResource("InputBorderBrush") as Brush ?? TryFindResource("BorderStrongBrush") as Brush ?? Brushes.Gray,
             BorderThickness = new Thickness(1),
             CornerRadius = new CornerRadius(4),
             ClipToBounds = true,
@@ -83,6 +96,7 @@ public sealed class FlatColorPicker : UserControl
         };
         _svSurface.MouseMove += (_, e) => { if (_draggingSv) UpdateSv(e.GetPosition(_svSurface)); };
         _svSurface.MouseLeftButtonUp += (_, _) => { _draggingSv = false; _svSurface.ReleaseMouseCapture(); };
+        _svSurface.LostMouseCapture += (_, _) => _draggingSv = false;
 
         _hueMarker = new Border
         {
@@ -99,15 +113,15 @@ public sealed class FlatColorPicker : UserControl
         hueGrid.Children.Add(_hueSurface);
         hueGrid.Children.Add(_hueMarker);
 
-        var hueBorder = new Border
+        _hueBorder = new Border
         {
-            BorderBrush = TryFindResource("BorderStrongBrush") as Brush ?? Brushes.Gray,
+            BorderBrush = TryFindResource("InputBorderBrush") as Brush ?? TryFindResource("BorderStrongBrush") as Brush ?? Brushes.Gray,
             BorderThickness = new Thickness(1),
             CornerRadius = new CornerRadius(4),
             ClipToBounds = true,
             Child = hueGrid
         };
-        Grid.SetColumn(hueBorder, 2);
+        Grid.SetColumn(_hueBorder, 2);
 
         _hueSurface.MouseLeftButtonDown += (_, e) =>
         {
@@ -118,14 +132,49 @@ public sealed class FlatColorPicker : UserControl
         };
         _hueSurface.MouseMove += (_, e) => { if (_draggingHue) UpdateHue(e.GetPosition(_hueSurface)); };
         _hueSurface.MouseLeftButtonUp += (_, _) => { _draggingHue = false; _hueSurface.ReleaseMouseCapture(); };
+        _hueSurface.LostMouseCapture += (_, _) => _draggingHue = false;
 
-        grid.Children.Add(svBorder);
-        grid.Children.Add(hueBorder);
+        grid.Children.Add(_svBorder);
+        grid.Children.Add(_hueBorder);
         Content = grid;
 
         UpdateHueBrush();
         Loaded += (_, _) => UpdateMarkers();
         SizeChanged += (_, _) => UpdateMarkers();
+    }
+
+    protected override AutomationPeer OnCreateAutomationPeer() => new FlatColorPickerAutomationPeer(this);
+
+    protected override void OnGotKeyboardFocus(KeyboardFocusChangedEventArgs e)
+    {
+        base.OnGotKeyboardFocus(e);
+        var focusBrush = TryFindResource("AccentHoverBrush") as Brush ?? Brushes.Gold;
+        _svBorder.BorderBrush = focusBrush;
+        _svBorder.BorderThickness = new Thickness(1.5);
+        _hueBorder.BorderBrush = focusBrush;
+        _hueBorder.BorderThickness = new Thickness(1.5);
+    }
+
+    protected override void OnLostKeyboardFocus(KeyboardFocusChangedEventArgs e)
+    {
+        base.OnLostKeyboardFocus(e);
+        var idleBrush = TryFindResource("InputBorderBrush") as Brush ?? TryFindResource("BorderStrongBrush") as Brush ?? Brushes.Gray;
+        _svBorder.BorderBrush = idleBrush;
+        _svBorder.BorderThickness = new Thickness(1);
+        _hueBorder.BorderBrush = idleBrush;
+        _hueBorder.BorderThickness = new Thickness(1);
+    }
+
+    private static SolidColorBrush CreateFrozenBrush(Color c)
+    {
+        var b = new SolidColorBrush(c);
+        b.Freeze();
+        return b;
+    }
+
+    private sealed class FlatColorPickerAutomationPeer(FlatColorPicker owner) : UserControlAutomationPeer(owner)
+    {
+        protected override string GetHelpTextCore() => $"Selected color {owner.ColorHex}. Use arrow keys for shade and Shift+Up/Down for hue.";
     }
 
     protected override void OnKeyDown(KeyEventArgs e)

@@ -4,7 +4,16 @@ public readonly record struct RazerDeviceSpec(
     int ProductId,
     string DisplayName,
     string ZoneName,
-    byte TransactionId);
+    byte TransactionId,
+    byte[]? LedIds = null)
+{
+    public static readonly byte[] DefaultLedIds = [RazerChromaProtocol.LedIdZero];
+    public static readonly byte[] WheelAndLogoLedIds = [RazerChromaProtocol.LedIdScrollWheel, RazerChromaProtocol.LedIdLogo];
+    public static readonly byte[] LogoAndBacklightLedIds = [RazerChromaProtocol.LedIdLogo, RazerChromaProtocol.LedIdBacklight];
+    public static readonly byte[] WheelLogoBacklightLedIds = [RazerChromaProtocol.LedIdScrollWheel, RazerChromaProtocol.LedIdLogo, RazerChromaProtocol.LedIdBacklight];
+
+    public byte[] EffectiveLedIds => LedIds is { Length: > 0 } ? LedIds : DefaultLedIds;
+}
 
 /// <summary>
 /// Verified USB PID catalog for Razer Chroma Extended Matrix (0x0F) HID devices (VID 0x1532).
@@ -68,9 +77,9 @@ public static class RazerDeviceCatalog
         new(0x0244, "Razer Tartarus Pro", "Keypad Backlight", 0x1F),
 
         // Mice — Basilisk, Cobra, DeathAdder, Mamba, Naga, Viper
-        new(0x0064, "Razer Basilisk", "Mouse Lighting", 0x3F),
-        new(0x0065, "Razer Basilisk Essential", "Mouse Lighting", 0x3F),
-        new(0x0085, "Razer Basilisk V2", "Mouse Lighting", 0x3F),
+        new(0x0064, "Razer Basilisk", "Mouse Lighting", 0x3F, RazerDeviceSpec.WheelAndLogoLedIds),
+        new(0x0065, "Razer Basilisk Essential", "Mouse Lighting", 0x3F, [RazerChromaProtocol.LedIdLogo]),
+        new(0x0085, "Razer Basilisk V2", "Mouse Lighting", 0x3F, RazerDeviceSpec.WheelAndLogoLedIds),
         new(0x0086, "Razer Basilisk Ultimate (Wired)", "Mouse Lighting", 0x1F),
         new(0x0088, "Razer Basilisk Ultimate (Wireless)", "Mouse Lighting", 0x1F),
         new(0x0099, "Razer Basilisk V3", "Mouse Lighting", 0x1F),
@@ -89,19 +98,16 @@ public static class RazerDeviceCatalog
         new(0x00A3, "Razer Cobra", "Mouse Lighting", 0x1F),
         new(0x00AF, "Razer Cobra Pro (Wired)", "Mouse Lighting", 0x1F),
         new(0x00B0, "Razer Cobra Pro (Wireless)", "Mouse Lighting", 0x1F),
-        new(0x005C, "Razer DeathAdder Elite", "Mouse Lighting", 0x3F),
-        new(0x006E, "Razer DeathAdder Essential", "Mouse Lighting", 0x3F),
-        new(0x0071, "Razer DeathAdder Essential White", "Mouse Lighting", 0x3F),
-        new(0x0098, "Razer DeathAdder Essential V2", "Mouse Lighting", 0x1F),
-        new(0x0084, "Razer DeathAdder V2", "Mouse Lighting", 0x1F),
-        new(0x008C, "Razer DeathAdder V2 Mini", "Mouse Lighting", 0x1F),
-        new(0x007C, "Razer DeathAdder V2 Pro (Wired)", "Mouse Lighting", 0x3F),
-        new(0x007D, "Razer DeathAdder V2 Pro (Wireless)", "Mouse Lighting", 0x3F),
+        new(0x005C, "Razer DeathAdder Elite", "Mouse Lighting", 0x3F, RazerDeviceSpec.WheelAndLogoLedIds),
+        new(0x0084, "Razer DeathAdder V2", "Mouse Lighting", 0x1F, RazerDeviceSpec.WheelAndLogoLedIds),
+        new(0x008C, "Razer DeathAdder V2 Mini", "Mouse Lighting", 0x1F, [RazerChromaProtocol.LedIdLogo]),
+        new(0x007C, "Razer DeathAdder V2 Pro (Wired)", "Mouse Lighting", 0x3F, [RazerChromaProtocol.LedIdLogo]),
+        new(0x007D, "Razer DeathAdder V2 Pro (Wireless)", "Mouse Lighting", 0x3F, [RazerChromaProtocol.LedIdLogo]),
         new(0x006C, "Razer Mamba Elite", "Mouse Lighting", 0x1F),
-        new(0x0073, "Razer Mamba Wireless (Wired)", "Mouse Lighting", 0x3F),
-        new(0x0072, "Razer Mamba Wireless", "Mouse Lighting", 0x3F),
+        new(0x0073, "Razer Mamba Wireless (Wired)", "Mouse Lighting", 0x3F, RazerDeviceSpec.WheelAndLogoLedIds),
+        new(0x0072, "Razer Mamba Wireless", "Mouse Lighting", 0x3F, RazerDeviceSpec.WheelAndLogoLedIds),
         new(0x0069, "Razer Mamba HyperFlux", "Mouse Lighting", 0x3F),
-        new(0x0067, "Razer Naga Trinity", "Mouse Lighting", 0x3F),
+        new(0x0067, "Razer Naga Trinity", "Mouse Lighting", 0x3F, RazerDeviceSpec.WheelLogoBacklightLedIds),
         new(0x0093, "Razer Naga Classic", "Mouse Lighting", 0x1F),
         new(0x008D, "Razer Naga Left-Handed", "Mouse Lighting", 0x1F),
         new(0x008F, "Razer Naga Pro (Wired)", "Mouse Lighting", 0x1F),
@@ -110,11 +116,11 @@ public static class RazerDeviceCatalog
         new(0x00A8, "Razer Naga V2 Pro (Wireless)", "Mouse Lighting", 0x1F),
         new(0x00E7, "Razer Naga V3 Pro (Wired)", "Mouse Lighting", 0x1F),
         new(0x00E8, "Razer Naga V3 Pro (Wireless)", "Mouse Lighting", 0x1F),
-        new(0x0078, "Razer Viper", "Mouse Lighting", 0x3F),
-        new(0x008A, "Razer Viper Mini", "Mouse Lighting", 0x3F),
-        new(0x0091, "Razer Viper 8KHz", "Mouse Lighting", 0x1F),
-        new(0x007A, "Razer Viper Ultimate (Wired)", "Mouse Lighting", 0x3F),
-        new(0x007B, "Razer Viper Ultimate (Wireless)", "Mouse Lighting", 0x3F),
+        new(0x0078, "Razer Viper", "Mouse Lighting", 0x3F, [RazerChromaProtocol.LedIdLogo]),
+        new(0x008A, "Razer Viper Mini", "Mouse Lighting", 0x3F, RazerDeviceSpec.LogoAndBacklightLedIds),
+        new(0x0091, "Razer Viper 8KHz", "Mouse Lighting", 0x1F, [RazerChromaProtocol.LedIdLogo]),
+        new(0x007A, "Razer Viper Ultimate (Wired)", "Mouse Lighting", 0x3F, [RazerChromaProtocol.LedIdLogo]),
+        new(0x007B, "Razer Viper Ultimate (Wireless)", "Mouse Lighting", 0x3F, [RazerChromaProtocol.LedIdLogo]),
 
         // Mouse Mats, Docks, Stands & Speakers
         new(0x0068, "Razer Firefly HyperFlux", "Perimeter Light Strip", 0x3F),

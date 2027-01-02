@@ -1,3 +1,4 @@
+using System.Text.RegularExpressions;
 using MarinRGB.Abstractions.Contracts;
 using MarinRGB.Abstractions.Manifests;
 using MarinRGB.Abstractions.Models;
@@ -24,27 +25,45 @@ public sealed class RadeonLedPlugin(IHidDeviceEnumerator enumerator, ModuleManif
     public IReadOnlyList<IRgbDevice> DiscoverDevices()
     {
         var matches = enumerator.Enumerate(RadeonLedProtocol.VendorId, RadeonLedProtocol.ProductId);
-        var chosen = matches
-            .OrderByDescending(d => d.DevicePath.Contains("MI_01", StringComparison.OrdinalIgnoreCase))
-            .ThenByDescending(d => d.MaxOutputReportLength >= RadeonLedProtocol.ReportLength)
-            .FirstOrDefault(d => d.MaxOutputReportLength >= RadeonLedProtocol.ReportLength)
-            ?? matches.FirstOrDefault();
+        var grouped = matches.GroupBy(GetPhysicalDeviceKey);
 
-        if (chosen is null)
+        var devices = new List<IRgbDevice>();
+        var idx = 0;
+        foreach (var group in grouped)
         {
-            return Array.Empty<IRgbDevice>();
+            var chosen = group
+                .Where(d => d.MaxOutputReportLength >= RadeonLedProtocol.ReportLength)
+                .OrderByDescending(d => d.DevicePath.Contains("MI_01", StringComparison.OrdinalIgnoreCase))
+                .FirstOrDefault();
+
+            if (chosen is not null)
+            {
+                devices.Add(new RadeonLedDevice(enumerator, chosen, manifest, idx));
+                idx++;
+            }
         }
 
-        return [new RadeonLedDevice(enumerator, chosen, manifest)];
+        return devices;
+    }
+
+    private static string GetPhysicalDeviceKey(IHidDeviceDescriptor d)
+    {
+        var normalized = Regex.Replace(d.DevicePath ?? string.Empty, @"&mi_[0-9a-f]{2}.*$", string.Empty, RegexOptions.IgnoreCase);
+        return Regex.Replace(normalized, @"&col[0-9a-f]{2}.*$", string.Empty, RegexOptions.IgnoreCase);
     }
 }
 
 public sealed class RadeonLedDevice(
     IHidDeviceEnumerator enumerator,
     IHidDeviceDescriptor descriptor,
-    ModuleManifest manifest) : HidRgbDeviceBase(enumerator, descriptor, manifest)
+    ModuleManifest manifest,
+    int instanceIndex = 0) : HidRgbDeviceBase(enumerator, descriptor, manifest)
 {
-    public override string DeviceId => "radeon-rx6950xt-2516-014d";
+    private bool _directModeEnabled;
+
+    public override string DeviceId => instanceIndex > 0
+        ? $"radeon-rx6950xt-2516-014d-{instanceIndex + 1}"
+        : "radeon-rx6950xt-2516-014d";
     public override string ModuleId => RadeonLedModule.Id;
     public override string DisplayName => "AMD Radeon RX 6000 LED";
     public override string Vendor => "AMD / Cooler Master";
@@ -57,7 +76,7 @@ public sealed class RadeonLedDevice(
         MaxFrameRateHz = 20,
         DeviceCategory = DeviceCategory.Peripheral,
         DeviceRoleNote = "Cooler Master GPU Shroud LED · 2516:014D",
-        HardwareSaveNote = "Controller retains the last applied static mode and color across reboots."
+        HardwareSaveNote = "Commits current static mode and color to GPU controller memory."
     };
 
     protected override IReadOnlyList<RgbZoneInfo> BuildZones() =>
@@ -65,58 +84,72 @@ public sealed class RadeonLedDevice(
         new("shroud", "GPU Logo / Shroud", 1, false)
     ];
 
+    protected override void OnConnected(IHidDeviceStream stream) => _directModeEnabled = false;
+    protected override void OnDisconnecting() => _directModeEnabled = false;
+
     public override void ApplyFrame(RenderFrame frame)
     {
         var stream = RequireStream();
         if (frame.IsEmpty) return;
 
+        Span<byte> resp = stackalloc byte[RadeonLedProtocol.ReportLength];
         var c = frame.Colors[0];
         if (c == RgbColor.Black)
         {
-            stream.Write(RadeonLedProtocol.OffPacketSpan);
+            WriteAndDrain(stream, RadeonLedProtocol.OffPacketSpan, resp);
+            _directModeEnabled = false;
             return;
         }
 
-        WriteStaticColor(stream, c);
+        // Live streaming updates RAM color directly after one-time Enable + DirectColourConfig;
+        // Apply/Save (0x51 0x28) is reserved for TrySaveHardwareFallback to avoid flash wear.
+        if (!_directModeEnabled)
+        {
+            WriteAndDrain(stream, RadeonLedProtocol.EnablePacketSpan, resp);
+            WriteAndDrain(stream, RadeonLedProtocol.DirectColourConfigSpan, resp);
+            _directModeEnabled = true;
+        }
+
+        Span<byte> colorPkt = stackalloc byte[RadeonLedProtocol.ReportLength];
+        RadeonLedProtocol.WriteDirectColorPacket(colorPkt, c, 0xFF);
+        WriteAndDrain(stream, colorPkt, resp);
     }
 
     public override bool TrySaveHardwareFallback(RgbColor staticColor, double brightness, out string statusMessage)
     {
-        if (Stream is null)
+        var stream = Stream;
+        if (stream is null)
         {
             statusMessage = "AMD Radeon RX 6000 LED controller is not connected.";
             return false;
         }
 
+        Span<byte> resp = stackalloc byte[RadeonLedProtocol.ReportLength];
         var scaled = staticColor.Scale(brightness);
         if (scaled == RgbColor.Black)
         {
-            Stream.Write(RadeonLedProtocol.OffPacketSpan);
+            WriteAndDrain(stream, RadeonLedProtocol.OffPacketSpan, resp);
+            WriteAndDrain(stream, RadeonLedProtocol.ApplyPacketSpan, resp);
+            _directModeEnabled = false;
         }
         else
         {
-            WriteStaticColor(Stream, scaled);
+            WriteAndDrain(stream, RadeonLedProtocol.EnablePacketSpan, resp);
+            Span<byte> colorPkt = stackalloc byte[RadeonLedProtocol.ReportLength];
+            RadeonLedProtocol.WriteDirectColorPacket(colorPkt, scaled, 0xFF);
+            WriteAndDrain(stream, colorPkt, resp);
+            WriteAndDrain(stream, RadeonLedProtocol.DirectColourConfigSpan, resp);
+            WriteAndDrain(stream, RadeonLedProtocol.ApplyPacketSpan, resp);
+            _directModeEnabled = true;
         }
 
         statusMessage = $"Applied & persisted {scaled.ToHex()} to Radeon RX 6000 LED controller.";
         return true;
     }
 
-    private static void WriteStaticColor(IHidDeviceStream stream, RgbColor color)
+    private static void WriteAndDrain(IHidDeviceStream stream, ReadOnlySpan<byte> packet, Span<byte> resp)
     {
-        Span<byte> resp = stackalloc byte[RadeonLedProtocol.ReportLength];
-        Span<byte> colorPkt = stackalloc byte[RadeonLedProtocol.ReportLength];
-
-        stream.Write(RadeonLedProtocol.EnablePacketSpan);
-        try { stream.Read(resp, TimeSpan.FromMilliseconds(100)); } catch { }
-
-        RadeonLedProtocol.WriteDirectColorPacket(colorPkt, color, 0xFF);
-        stream.Write(colorPkt);
-
-        stream.Write(RadeonLedProtocol.DirectColourConfigSpan);
-        try { stream.Read(resp, TimeSpan.FromMilliseconds(100)); } catch { }
-
-        stream.Write(RadeonLedProtocol.ApplyPacketSpan);
+        stream.Write(packet);
         try { stream.Read(resp, TimeSpan.FromMilliseconds(100)); } catch { }
     }
 }

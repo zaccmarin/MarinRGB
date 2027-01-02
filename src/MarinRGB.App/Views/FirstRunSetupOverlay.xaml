@@ -5,17 +5,20 @@
              xmlns:vm="clr-namespace:MarinRGB.App.ViewModels"
              Visibility="{Binding IsVisible, Converter={StaticResource BoolToVis}}">
   <Grid Background="{StaticResource ModalBackdropBrush}"
+        WindowChrome.IsHitTestVisibleInChrome="True"
         KeyboardNavigation.TabNavigation="Cycle"
         KeyboardNavigation.ControlTabNavigation="Cycle">
     <Border x:Name="ModalDialogBorder"
-            Width="700"
+            MaxWidth="700"
+            MinWidth="460"
             MaxHeight="660"
+            Margin="28"
             Background="{StaticResource PanelBrush}"
             BorderBrush="{StaticResource BorderStrongBrush}"
             BorderThickness="1"
             CornerRadius="{StaticResource RadiusCard}"
             VerticalAlignment="Center"
-            HorizontalAlignment="Center"
+            HorizontalAlignment="Stretch"
             Focusable="True">
       <Border.Effect>
         <DropShadowEffect BlurRadius="28" ShadowDepth="10" Opacity="0.65" Color="#000000" />
@@ -78,8 +81,21 @@
                       BorderBrush="{StaticResource BorderBrush}"
                       BorderThickness="1"
                       CornerRadius="{StaticResource RadiusTight}"
+                      Padding="14,12"
+                      Visibility="{Binding HasDetectedDevices, Converter={StaticResource BoolToVis}, ConverterParameter=invert}"
                       Margin="0,0,0,14">
-                <ItemsControl ItemsSource="{Binding DetectedDevices}">
+                <TextBlock Text="No RGB devices were found yet. Connect your controller or peripheral and click Rescan devices below, or continue to configure fan cooling."
+                           Style="{StaticResource SecondaryText}" TextWrapping="Wrap" />
+              </Border>
+
+              <Border Background="{StaticResource InsetBrush}"
+                      BorderBrush="{StaticResource BorderBrush}"
+                      BorderThickness="1"
+                      CornerRadius="{StaticResource RadiusTight}"
+                      ClipToBounds="True"
+                      Visibility="{Binding HasDetectedDevices, Converter={StaticResource BoolToVis}}"
+                      Margin="0,0,0,14">
+                <ItemsControl ItemsSource="{Binding DetectedDevices}" Margin="0,0,0,-1">
                   <ItemsControl.ItemTemplate>
                     <DataTemplate DataType="{x:Type vm:SetupDeviceCheckItem}">
                       <Border BorderBrush="{StaticResource BorderBrush}" BorderThickness="{StaticResource HairlineBottom}" Padding="14,10">
@@ -126,7 +142,7 @@
                       Background="{Binding ActiveTestColorHex, Converter={StaticResource HexToBrush}}"
                       Margin="0,0,0,14" />
 
-              <StackPanel Orientation="Horizontal" Margin="0,0,0,16">
+              <WrapPanel Orientation="Horizontal" Margin="0,0,0,12">
                 <Button Content="Test Red"
                         Background="{StaticResource TestRedSubtleBrush}"
                         BorderBrush="{StaticResource TestRedBrush}"
@@ -134,26 +150,40 @@
                         FontWeight="SemiBold"
                         Command="{Binding ApplyUniformTestColorCommand}"
                         CommandParameter="red"
-                        Margin="0,0,8,0" />
+                        Margin="0,0,8,6" />
                 <Button Content="Test Obsidian Gold" Style="{StaticResource AccentButton}"
                         Command="{Binding ApplyUniformTestColorCommand}"
                         CommandParameter="gold"
-                        Margin="0,0,8,0" />
+                        Margin="0,0,8,6" />
                 <Button Content="Test Glacier Blue"
                         Command="{Binding ApplyUniformTestColorCommand}"
                         CommandParameter="cyan"
-                        Margin="0,0,8,0" />
+                        Margin="0,0,8,6" />
                 <Button Content="Test White"
                         Command="{Binding ApplyUniformTestColorCommand}"
-                        CommandParameter="white" />
-              </StackPanel>
+                        CommandParameter="white"
+                        Margin="0,0,0,6" />
+              </WrapPanel>
 
               <Border Background="{StaticResource InsetBrush}"
                       BorderBrush="{StaticResource BorderBrush}"
                       BorderThickness="1"
                       CornerRadius="{StaticResource RadiusTight}"
+                      Padding="14,12"
+                      Visibility="{Binding HasDetectedDevices, Converter={StaticResource BoolToVis}, ConverterParameter=invert}"
                       Margin="0,0,0,12">
-                <ItemsControl ItemsSource="{Binding DetectedDevices}">
+                <TextBlock Text="No RGB devices detected to verify. Go back to Step 1 to rescan, or click Next to finish setup."
+                           Style="{StaticResource SecondaryText}" TextWrapping="Wrap" />
+              </Border>
+
+              <Border Background="{StaticResource InsetBrush}"
+                      BorderBrush="{StaticResource BorderBrush}"
+                      BorderThickness="1"
+                      CornerRadius="{StaticResource RadiusTight}"
+                      ClipToBounds="True"
+                      Visibility="{Binding HasDetectedDevices, Converter={StaticResource BoolToVis}}"
+                      Margin="0,0,0,12">
+                <ItemsControl ItemsSource="{Binding DetectedDevices}" Margin="0,0,0,-1">
                   <ItemsControl.ItemTemplate>
                     <DataTemplate DataType="{x:Type vm:SetupDeviceCheckItem}">
                       <Border BorderBrush="{StaticResource BorderBrush}" BorderThickness="{StaticResource HairlineBottom}" Padding="14,10">

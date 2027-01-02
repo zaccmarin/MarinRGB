@@ -7,7 +7,7 @@
   "lifecycleMode": "RuntimeToggleable",
   "assemblyName": "MarinRGB.Module.GigabyteFusion",
   "entryType": "MarinRGB.Module.GigabyteFusion.GigabyteFusionModule",
-  "description": "Direct USB HID driver for Gigabyte and AORUS RGB Fusion 2.0 motherboards (ITE IT8297/IT8950/IT5702/IT5711).",
+  "description": "Direct USB HID driver for Gigabyte and AORUS RGB Fusion 2.0 motherboards (ITE IT8297/IT8950/IT5702/IT5711 and USB 0414:A100).",
   "capabilities": {
     "supportsDirectStreaming": true,
     "supportsHardwareSave": true,

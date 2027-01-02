@@ -15,21 +15,55 @@ public sealed class HidSharpDeviceDescriptor : IHidDeviceDescriptor
     public string DevicePath => Inner.DevicePath;
     public string? ProductName { get; }
     public string? Manufacturer { get; }
-    public int MaxInputReportLength => Inner.GetMaxInputReportLength();
-    public int MaxOutputReportLength => Inner.GetMaxOutputReportLength();
-    public int MaxFeatureReportLength => Inner.GetMaxFeatureReportLength();
+    public int MaxInputReportLength { get; }
+    public int MaxOutputReportLength { get; }
+    public int MaxFeatureReportLength { get; }
+    public int UsagePage { get; }
+    public int Usage { get; }
 
     public HidSharpDeviceDescriptor(HidDevice inner)
     {
         Inner = inner;
         ProductName = SafeGet(() => inner.GetProductName());
         Manufacturer = SafeGet(() => inner.GetManufacturer());
+        MaxInputReportLength = SafeGetInt(() => inner.GetMaxInputReportLength());
+        MaxOutputReportLength = SafeGetInt(() => inner.GetMaxOutputReportLength());
+        MaxFeatureReportLength = SafeGetInt(() => inner.GetMaxFeatureReportLength());
+        (UsagePage, Usage) = SafeGetUsage(inner);
     }
 
     private static string? SafeGet(Func<string> getter)
     {
         try { return getter(); }
         catch { return null; }
+    }
+
+    private static int SafeGetInt(Func<int> getter)
+    {
+        try { return Math.Max(0, getter()); }
+        catch { return 0; }
+    }
+
+    private static (int UsagePage, int Usage) SafeGetUsage(HidDevice inner)
+    {
+        try
+        {
+            var rd = inner.GetReportDescriptor();
+            foreach (var item in rd.DeviceItems)
+            {
+                foreach (var rawUsage in item.Usages.GetAllValues())
+                {
+                    var page = (int)((rawUsage >> 16) & 0xFFFF);
+                    var usage = (int)(rawUsage & 0xFFFF);
+                    if (page != 0)
+                    {
+                        return (page, usage);
+                    }
+                }
+            }
+        }
+        catch { }
+        return (0, 0);
     }
 }
 
@@ -192,6 +226,7 @@ public sealed class Win32HidFeatureStream : IHidDeviceStream
     private const uint OpenExisting = 3;
 
     private readonly SafeFileHandle _handle;
+    private readonly object _ioGate = new();
     public IHidDeviceDescriptor Descriptor { get; }
 
     public Win32HidFeatureStream(IHidDeviceDescriptor descriptor)
@@ -222,20 +257,48 @@ public sealed class Win32HidFeatureStream : IHidDeviceStream
     public void SetFeature(ReadOnlySpan<byte> report)
     {
         if (report.IsEmpty) return;
-        if (!HidD_SetFeature(_handle, ref MemoryMarshal.GetReference(report), report.Length))
+        lock (_ioGate)
         {
-            var err = Marshal.GetLastWin32Error();
-            throw new HidIoException(MapWin32Error(err), $"HidD_SetFeature failed on {Descriptor.VendorId:X4}:{Descriptor.ProductId:X4} (Win32 error {err}).");
+            if (_handle.IsClosed || _handle.IsInvalid)
+            {
+                throw new HidIoException(DeviceFailureKind.Disconnected, $"HID feature handle closed on {Descriptor.VendorId:X4}:{Descriptor.ProductId:X4}.");
+            }
+            try
+            {
+                if (!HidD_SetFeature(_handle, ref MemoryMarshal.GetReference(report), report.Length))
+                {
+                    var err = Marshal.GetLastWin32Error();
+                    throw new HidIoException(MapWin32Error(err), $"HidD_SetFeature failed on {Descriptor.VendorId:X4}:{Descriptor.ProductId:X4} (Win32 error {err}).");
+                }
+            }
+            catch (ObjectDisposedException ex)
+            {
+                throw new HidIoException(DeviceFailureKind.Disconnected, $"HID feature handle closed on {Descriptor.VendorId:X4}:{Descriptor.ProductId:X4}.", ex);
+            }
         }
     }
 
     public void GetFeature(Span<byte> report)
     {
         if (report.IsEmpty) return;
-        if (!HidD_GetFeature(_handle, ref MemoryMarshal.GetReference(report), report.Length))
+        lock (_ioGate)
         {
-            var err = Marshal.GetLastWin32Error();
-            throw new HidIoException(MapWin32Error(err), $"HidD_GetFeature failed on {Descriptor.VendorId:X4}:{Descriptor.ProductId:X4} (Win32 error {err}).");
+            if (_handle.IsClosed || _handle.IsInvalid)
+            {
+                throw new HidIoException(DeviceFailureKind.Disconnected, $"HID feature handle closed on {Descriptor.VendorId:X4}:{Descriptor.ProductId:X4}.");
+            }
+            try
+            {
+                if (!HidD_GetFeature(_handle, ref MemoryMarshal.GetReference(report), report.Length))
+                {
+                    var err = Marshal.GetLastWin32Error();
+                    throw new HidIoException(MapWin32Error(err), $"HidD_GetFeature failed on {Descriptor.VendorId:X4}:{Descriptor.ProductId:X4} (Win32 error {err}).");
+                }
+            }
+            catch (ObjectDisposedException ex)
+            {
+                throw new HidIoException(DeviceFailureKind.Disconnected, $"HID feature handle closed on {Descriptor.VendorId:X4}:{Descriptor.ProductId:X4}.", ex);
+            }
         }
     }
 
@@ -246,7 +309,13 @@ public sealed class Win32HidFeatureStream : IHidDeviceStream
         _ => DeviceFailureKind.ProtocolError
     };
 
-    public void Dispose() => _handle.Dispose();
+    public void Dispose()
+    {
+        lock (_ioGate)
+        {
+            _handle.Dispose();
+        }
+    }
 
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
     private static extern SafeFileHandle CreateFileW(

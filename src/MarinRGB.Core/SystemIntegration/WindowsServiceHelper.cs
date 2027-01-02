@@ -33,7 +33,10 @@ internal static class WindowsServiceHelper
                 message = $"{displayLabel} is already running.";
                 return true;
             }
-            svc.Start();
+            if (svc.Status != ServiceControllerStatus.StartPending)
+            {
+                svc.Start();
+            }
             svc.WaitForStatus(ServiceControllerStatus.Running, timeout);
             message = $"Started {displayLabel}.";
             return true;
@@ -55,7 +58,10 @@ internal static class WindowsServiceHelper
                 message = $"{displayLabel} is already stopped.";
                 return true;
             }
-            svc.Stop();
+            if (svc.Status != ServiceControllerStatus.StopPending)
+            {
+                svc.Stop();
+            }
             svc.WaitForStatus(ServiceControllerStatus.Stopped, timeout);
             message = $"Stopped {displayLabel}.";
             return true;

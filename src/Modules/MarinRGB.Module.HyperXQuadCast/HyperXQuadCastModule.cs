@@ -1,3 +1,4 @@
+using System.Text.RegularExpressions;
 using MarinRGB.Abstractions.Contracts;
 using MarinRGB.Abstractions.Manifests;
 using MarinRGB.Abstractions.Models;
@@ -26,9 +27,10 @@ public sealed class HyperXQuadCastPlugin(IHidDeviceEnumerator enumerator, Module
         var all = enumerator.EnumerateAll();
         var grouped = all
             .Where(d => HyperXQuadCastProtocol.TryGetProduct(d.VendorId, d.ProductId, out _))
-            .GroupBy(d => (d.VendorId, d.ProductId));
+            .GroupBy(d => (d.VendorId, d.ProductId, Key: GetPhysicalDeviceKey(d)));
 
         var devices = new List<IRgbDevice>();
+        var pidCounts = new Dictionary<(int Vid, int Pid), int>();
         foreach (var group in grouped)
         {
             if (!HyperXQuadCastProtocol.TryGetProduct(group.Key.VendorId, group.Key.ProductId, out var spec))
@@ -39,20 +41,29 @@ public sealed class HyperXQuadCastPlugin(IHidDeviceEnumerator enumerator, Module
             var chosen = SelectBestInterface(group, spec);
             if (chosen is null) continue;
 
+            var idx = pidCounts.GetValueOrDefault((group.Key.VendorId, group.Key.ProductId), 0);
+            pidCounts[(group.Key.VendorId, group.Key.ProductId)] = idx + 1;
+
             IRgbDevice dev = spec.Family switch
             {
-                HyperXDeviceFamily.Microphone => new HyperXQuadCastDevice(enumerator, chosen, manifest, spec),
-                HyperXDeviceFamily.AlloyKeyboard => new HyperXAlloyKeyboardDevice(enumerator, chosen, manifest, spec),
-                HyperXDeviceFamily.PulsefireSurge => new HyperXPulsefireMouseDevice(enumerator, chosen, manifest, spec),
-                HyperXDeviceFamily.PulsefireFpsCore => new HyperXPulsefireMouseDevice(enumerator, chosen, manifest, spec),
-                HyperXDeviceFamily.PulsefireHaste => new HyperXPulsefireMouseDevice(enumerator, chosen, manifest, spec),
-                _ => new HyperXQuadCastDevice(enumerator, chosen, manifest, spec)
+                HyperXDeviceFamily.Microphone => new HyperXQuadCastDevice(enumerator, chosen, manifest, spec, idx),
+                HyperXDeviceFamily.AlloyKeyboard => new HyperXAlloyKeyboardDevice(enumerator, chosen, manifest, spec, idx),
+                HyperXDeviceFamily.PulsefireSurge => new HyperXPulsefireMouseDevice(enumerator, chosen, manifest, spec, idx),
+                HyperXDeviceFamily.PulsefireFpsCore => new HyperXPulsefireMouseDevice(enumerator, chosen, manifest, spec, idx),
+                HyperXDeviceFamily.PulsefireHaste => new HyperXPulsefireMouseDevice(enumerator, chosen, manifest, spec, idx),
+                _ => new HyperXQuadCastDevice(enumerator, chosen, manifest, spec, idx)
             };
 
             devices.Add(dev);
         }
 
         return devices;
+    }
+
+    private static string GetPhysicalDeviceKey(IHidDeviceDescriptor d)
+    {
+        var normalized = Regex.Replace(d.DevicePath ?? string.Empty, @"&mi_[0-9a-f]{2}.*$", string.Empty, RegexOptions.IgnoreCase);
+        return Regex.Replace(normalized, @"&col[0-9a-f]{2}.*$", string.Empty, RegexOptions.IgnoreCase);
     }
 
     private static IHidDeviceDescriptor? SelectBestInterface(IEnumerable<IHidDeviceDescriptor> group, HyperXProductSpec spec)
@@ -72,11 +83,10 @@ public sealed class HyperXQuadCastPlugin(IHidDeviceEnumerator enumerator, Module
         };
 
         return group
-            .OrderByDescending(d => d.MaxFeatureReportLength >= requiredLen)
-            .ThenByDescending(d => d.DevicePath.Contains(preferredInterface, StringComparison.OrdinalIgnoreCase))
+            .Where(d => d.MaxFeatureReportLength >= requiredLen)
+            .OrderByDescending(d => d.DevicePath.Contains(preferredInterface, StringComparison.OrdinalIgnoreCase))
             .ThenByDescending(d => d.DevicePath.Contains("MI_00", StringComparison.OrdinalIgnoreCase))
-            .FirstOrDefault(d => d.MaxFeatureReportLength >= requiredLen)
-            ?? group.FirstOrDefault();
+            .FirstOrDefault();
     }
 }
 
@@ -89,7 +99,7 @@ public sealed class HyperXQuadCastDevice : HidRgbDeviceBase
         IHidDeviceEnumerator enumerator,
         IHidDeviceDescriptor descriptor,
         ModuleManifest manifest)
-        : this(enumerator, descriptor, manifest, ResolveSpec(descriptor))
+        : this(enumerator, descriptor, manifest, ResolveSpec(descriptor), 0)
     {
     }
 
@@ -97,14 +107,17 @@ public sealed class HyperXQuadCastDevice : HidRgbDeviceBase
         IHidDeviceEnumerator enumerator,
         IHidDeviceDescriptor descriptor,
         ModuleManifest manifest,
-        HyperXProductSpec spec)
+        HyperXProductSpec spec,
+        int instanceIndex = 0)
         : base(enumerator, descriptor, manifest)
     {
         _spec = spec;
+        var suffix = instanceIndex > 0 ? $"-{instanceIndex + 1}" : string.Empty;
         _deviceId = descriptor.VendorId == HyperXQuadCastProtocol.VendorId &&
-                    descriptor.ProductId == HyperXQuadCastProtocol.RgbProductId
+                    descriptor.ProductId == HyperXQuadCastProtocol.RgbProductId &&
+                    instanceIndex == 0
             ? "hyperx-quadcast-s-0951-171f"
-            : $"hyperx-mic-{descriptor.VendorId:x4}-{descriptor.ProductId:x4}";
+            : $"hyperx-mic-{descriptor.VendorId:x4}-{descriptor.ProductId:x4}{suffix}";
     }
 
     private static HyperXProductSpec ResolveSpec(IHidDeviceDescriptor d) =>
@@ -147,7 +160,8 @@ public sealed class HyperXQuadCastDevice : HidRgbDeviceBase
 
     public override bool TrySaveHardwareFallback(RgbColor staticColor, double brightness, out string statusMessage)
     {
-        if (Stream is null)
+        var stream = Stream;
+        if (stream is null)
         {
             statusMessage = $"{_spec.DisplayName} is not connected.";
             return false;
@@ -155,13 +169,13 @@ public sealed class HyperXQuadCastDevice : HidRgbDeviceBase
 
         var scaled = staticColor.Scale(brightness);
 
-        SendFeaturePause(Stream, HyperXQuadCastProtocol.BuildRegisterPacket(HyperXQuadCastProtocol.RegSaveStart, 1, 0));
-        SendFeaturePause(Stream, HyperXQuadCastProtocol.BuildDirectColorPacket(scaled, scaled));
-        SendFeaturePause(Stream, HyperXQuadCastProtocol.BuildRegisterPacket(HyperXQuadCastProtocol.RegPostSave, 0, 0));
-        SendFeaturePause(Stream, HyperXQuadCastProtocol.BuildRegisterPacket(HyperXQuadCastProtocol.RegSaveCommit, 1, 0));
-        SendFeaturePause(Stream, HyperXQuadCastProtocol.BuildEotPacket(1));
-        SendFeaturePause(Stream, HyperXQuadCastProtocol.BuildRegisterPacket(HyperXQuadCastProtocol.RegPostSave, 0, 0));
-        SendDirectSequence(Stream, scaled, scaled);
+        SendFeaturePause(stream, HyperXQuadCastProtocol.BuildRegisterPacket(HyperXQuadCastProtocol.RegSaveStart, 1, 0));
+        SendFeaturePause(stream, HyperXQuadCastProtocol.BuildDirectColorPacket(scaled, scaled));
+        SendFeaturePause(stream, HyperXQuadCastProtocol.BuildRegisterPacket(HyperXQuadCastProtocol.RegPostSave, 0, 0));
+        SendFeaturePause(stream, HyperXQuadCastProtocol.BuildRegisterPacket(HyperXQuadCastProtocol.RegSaveCommit, 1, 0));
+        SendFeaturePause(stream, HyperXQuadCastProtocol.BuildEotPacket(1));
+        SendFeaturePause(stream, HyperXQuadCastProtocol.BuildRegisterPacket(HyperXQuadCastProtocol.RegPostSave, 0, 0));
+        SendDirectSequence(stream, scaled, scaled);
 
         statusMessage = $"Saved {scaled.ToHex()} static preset to {_spec.DisplayName} onboard memory.";
         return true;
@@ -187,9 +201,12 @@ public sealed class HyperXAlloyKeyboardDevice(
     IHidDeviceEnumerator enumerator,
     IHidDeviceDescriptor descriptor,
     ModuleManifest manifest,
-    HyperXProductSpec spec) : HidRgbDeviceBase(enumerator, descriptor, manifest)
+    HyperXProductSpec spec,
+    int instanceIndex = 0) : HidRgbDeviceBase(enumerator, descriptor, manifest)
 {
-    public override string DeviceId => $"hyperx-kb-{Descriptor.VendorId:x4}-{Descriptor.ProductId:x4}";
+    public override string DeviceId => instanceIndex > 0
+        ? $"hyperx-kb-{Descriptor.VendorId:x4}-{Descriptor.ProductId:x4}-{instanceIndex + 1}"
+        : $"hyperx-kb-{Descriptor.VendorId:x4}-{Descriptor.ProductId:x4}";
     public override string ModuleId => HyperXQuadCastModule.Id;
     public override string DisplayName => spec.DisplayName;
     public override string Vendor => "HyperX";
@@ -241,9 +258,12 @@ public sealed class HyperXPulsefireMouseDevice(
     IHidDeviceEnumerator enumerator,
     IHidDeviceDescriptor descriptor,
     ModuleManifest manifest,
-    HyperXProductSpec spec) : HidRgbDeviceBase(enumerator, descriptor, manifest)
+    HyperXProductSpec spec,
+    int instanceIndex = 0) : HidRgbDeviceBase(enumerator, descriptor, manifest)
 {
-    public override string DeviceId => $"hyperx-mouse-{Descriptor.VendorId:x4}-{Descriptor.ProductId:x4}";
+    public override string DeviceId => instanceIndex > 0
+        ? $"hyperx-mouse-{Descriptor.VendorId:x4}-{Descriptor.ProductId:x4}-{instanceIndex + 1}"
+        : $"hyperx-mouse-{Descriptor.VendorId:x4}-{Descriptor.ProductId:x4}";
     public override string ModuleId => HyperXQuadCastModule.Id;
     public override string DisplayName => spec.DisplayName;
     public override string Vendor => "HyperX";

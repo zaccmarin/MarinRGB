@@ -31,6 +31,15 @@ public sealed class BuiltInEffectsPlugin : ILightingEffectPlugin
     ];
 }
 
+internal static class EffectMath
+{
+    public static double SafeClamp(double value, double min, double max, double fallback) =>
+        double.IsFinite(value) ? Math.Clamp(value, min, max) : fallback;
+
+    public static double SafeElapsed(double elapsedSeconds) =>
+        double.IsFinite(elapsedSeconds) ? elapsedSeconds : 0.0;
+}
+
 public sealed class StaticEffect : ILightingEffect
 {
     public LightingMode Mode => LightingMode.Static;
@@ -41,7 +50,7 @@ public sealed class StaticEffect : ILightingEffect
     public RenderFrame Evaluate(EffectContext context, DateTimeOffset timestampUtc)
     {
         var baseColor = RgbColor.TryParseHex(context.Config.PrimaryColorHex, out var c) ? c : RgbColor.Gold;
-        var scaled = baseColor.Scale(context.Config.Brightness);
+        var scaled = baseColor.Scale(EffectMath.SafeClamp(context.Config.Brightness, 0.0, 1.0, 1.0));
         return RenderFrame.Uniform(context.FrameNumber, timestampUtc, scaled, Math.Max(1, context.ZoneCount));
     }
 }
@@ -50,7 +59,7 @@ public sealed class BreathingEffect : ILightingEffect
 {
     private static readonly IReadOnlyList<EffectParameterDescriptor> EffectParameters =
     [
-        new("speedHz", "Speed", ControlKind.Slider, "Hz", 0.1, 2.0, 0.05, "0.4")
+        new("speedHz", "Speed", ControlKind.Slider, "Hz", 0.05, 2.0, 0.05, "0.4")
     ];
 
     public LightingMode Mode => LightingMode.Breathing;
@@ -61,10 +70,12 @@ public sealed class BreathingEffect : ILightingEffect
     public RenderFrame Evaluate(EffectContext context, DateTimeOffset timestampUtc)
     {
         var baseColor = RgbColor.TryParseHex(context.Config.PrimaryColorHex, out var c) ? c : RgbColor.Gold;
-        var speed = Math.Clamp(context.Config.SpeedHz, 0.05, 3.0);
+        var speed = EffectMath.SafeClamp(context.Config.SpeedHz, 0.05, 2.0, 0.4);
+        var elapsed = EffectMath.SafeElapsed(context.ElapsedSeconds);
         // Smooth cosine wave in [0.12, 1.0] so LEDs gently dim without harsh full blackouts.
-        var wave = 0.5 - 0.5 * Math.Cos(2.0 * Math.PI * speed * context.ElapsedSeconds);
-        var factor = (0.12 + 0.88 * wave) * Math.Clamp(context.Config.Brightness, 0.0, 1.0);
+        var wave = 0.5 - 0.5 * Math.Cos(2.0 * Math.PI * speed * elapsed);
+        var brightness = EffectMath.SafeClamp(context.Config.Brightness, 0.0, 1.0, 1.0);
+        var factor = (0.12 + 0.88 * wave) * brightness;
         return RenderFrame.Uniform(context.FrameNumber, timestampUtc, baseColor.Scale(factor), Math.Max(1, context.ZoneCount));
     }
 }
@@ -82,30 +93,41 @@ public sealed class TempReactiveEffect : ILightingEffect
         var warm = RgbColor.TryParseHex(context.Config.WarmColorHex, out var wc) ? wc : RgbColor.Gold;
         var hot = RgbColor.TryParseHex(context.Config.HotColorHex, out var hc) ? hc : new RgbColor(0xD9, 0x4B, 0x43);
 
-        var temp = context.Config.TempMinC;
-        if (context.Telemetry.TemperaturesC.TryGetValue(context.Config.TempSensorId, out var t))
+        var minT = EffectMath.SafeClamp(context.Config.TempMinC, -50.0, 150.0, 35.0);
+        var maxT = Math.Max(minT + 1.0, EffectMath.SafeClamp(context.Config.TempMaxC, minT + 1.0, 200.0, 85.0));
+
+        var temp = minT;
+        if (!string.IsNullOrEmpty(context.Config.TempSensorId) &&
+            context.Telemetry.TemperaturesC.TryGetValue(context.Config.TempSensorId, out var t) &&
+            double.IsFinite(t))
         {
             temp = t;
         }
         else if (context.Telemetry.TemperaturesC.Count > 0)
         {
-            var maxTemp = double.MinValue;
+            double? maxTemp = null;
             foreach (var v in context.Telemetry.TemperaturesC.Values)
             {
-                if (v > maxTemp) maxTemp = v;
+                if (double.IsFinite(v) && (!maxTemp.HasValue || v > maxTemp.Value))
+                {
+                    maxTemp = v;
+                }
             }
-            temp = maxTemp;
+            if (maxTemp.HasValue)
+            {
+                temp = maxTemp.Value;
+            }
         }
 
-        var minT = context.Config.TempMinC;
-        var maxT = Math.Max(minT + 1.0, context.Config.TempMaxC);
-        var norm = Math.Clamp((temp - minT) / (maxT - minT), 0.0, 1.0);
+        var span = maxT - minT;
+        var norm = span > 1e-6 ? EffectMath.SafeClamp((temp - minT) / span, 0.0, 1.0, 0.0) : 0.0;
 
         var blended = norm <= 0.5
             ? RgbColor.Lerp(cool, warm, norm * 2.0)
             : RgbColor.Lerp(warm, hot, (norm - 0.5) * 2.0);
 
-        return RenderFrame.Uniform(context.FrameNumber, timestampUtc, blended.Scale(context.Config.Brightness), Math.Max(1, context.ZoneCount));
+        var brightness = EffectMath.SafeClamp(context.Config.Brightness, 0.0, 1.0, 1.0);
+        return RenderFrame.Uniform(context.FrameNumber, timestampUtc, blended.Scale(brightness), Math.Max(1, context.ZoneCount));
     }
 }
 
@@ -113,7 +135,7 @@ public sealed class SmoothGradientEffect : ILightingEffect
 {
     private static readonly IReadOnlyList<EffectParameterDescriptor> EffectParameters =
     [
-        new("speedHz", "Speed", ControlKind.Slider, "Hz", 0.05, 1.5, 0.05, "0.25")
+        new("speedHz", "Speed", ControlKind.Slider, "Hz", 0.05, 2.0, 0.05, "0.25")
     ];
 
     public LightingMode Mode => LightingMode.SmoothGradient;
@@ -125,14 +147,15 @@ public sealed class SmoothGradientEffect : ILightingEffect
     {
         var a = RgbColor.TryParseHex(context.Config.PrimaryColorHex, out var ca) ? ca : RgbColor.Gold;
         var b = RgbColor.TryParseHex(context.Config.SecondaryColorHex, out var cb) ? cb : new RgbColor(0x3C, 0x6E, 0x9C);
-        var speed = Math.Clamp(context.Config.SpeedHz, 0.05, 2.0);
+        var speed = EffectMath.SafeClamp(context.Config.SpeedHz, 0.05, 2.0, 0.25);
+        var elapsed = EffectMath.SafeElapsed(context.ElapsedSeconds);
         var count = Math.Max(1, context.ZoneCount);
-        var brightness = Math.Clamp(context.Config.Brightness, 0.0, 1.0);
+        var brightness = EffectMath.SafeClamp(context.Config.Brightness, 0.0, 1.0, 1.0);
 
         var colors = new RgbColor[count];
         for (var i = 0; i < count; i++)
         {
-            var phase = (context.ElapsedSeconds * speed) + (i / (double)count);
+            var phase = (elapsed * speed) + (i / (double)count);
             var t = 0.5 - 0.5 * Math.Cos(2.0 * Math.PI * phase);
             colors[i] = RgbColor.Lerp(a, b, t).Scale(brightness);
         }
@@ -145,7 +168,7 @@ public sealed class RainbowEffect : ILightingEffect
 {
     private static readonly IReadOnlyList<EffectParameterDescriptor> EffectParameters =
     [
-        new("speedHz", "Speed", ControlKind.Slider, "Hz", 0.05, 1.5, 0.05, "0.2")
+        new("speedHz", "Speed", ControlKind.Slider, "Hz", 0.05, 2.0, 0.05, "0.2")
     ];
 
     public LightingMode Mode => LightingMode.Rainbow;
@@ -155,14 +178,15 @@ public sealed class RainbowEffect : ILightingEffect
 
     public RenderFrame Evaluate(EffectContext context, DateTimeOffset timestampUtc)
     {
-        var speed = Math.Clamp(context.Config.SpeedHz, 0.05, 2.0);
-        var brightness = Math.Clamp(context.Config.Brightness, 0.0, 1.0);
+        var speed = EffectMath.SafeClamp(context.Config.SpeedHz, 0.05, 2.0, 0.2);
+        var elapsed = EffectMath.SafeElapsed(context.ElapsedSeconds);
+        var brightness = EffectMath.SafeClamp(context.Config.Brightness, 0.0, 1.0, 1.0);
         var count = Math.Max(1, context.ZoneCount);
 
         var colors = new RgbColor[count];
         for (var i = 0; i < count; i++)
         {
-            var hue = ((context.ElapsedSeconds * speed * 120.0) + (i * (360.0 / count))) % 360.0;
+            var hue = ((elapsed * speed * 120.0) + (i * (360.0 / count))) % 360.0;
             colors[i] = RgbColor.FromHsv(hue, 0.9, 1.0).Scale(brightness);
         }
 

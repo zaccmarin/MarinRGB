@@ -1,4 +1,5 @@
 using System.Text;
+using System.Text.RegularExpressions;
 using MarinRGB.Abstractions.Contracts;
 using MarinRGB.Abstractions.Manifests;
 using MarinRGB.Abstractions.Models;
@@ -26,26 +27,34 @@ public sealed class AsusAuraPlugin(IHidDeviceEnumerator enumerator, ModuleManife
     public IReadOnlyList<IRgbDevice> DiscoverDevices()
     {
         var all = enumerator.EnumerateAll();
-        var byPid = all
+        var grouped = all
             .Where(d => d.VendorId == AsusAuraProtocol.VendorId && AsusAuraProtocol.TryGetProduct(d.ProductId, out _))
-            .GroupBy(d => d.ProductId);
+            .GroupBy(d => (d.ProductId, Key: GetPhysicalDeviceKey(d)));
 
         var devices = new List<IRgbDevice>();
-        foreach (var group in byPid)
+        var pidCounts = new Dictionary<int, int>();
+        foreach (var group in grouped)
         {
             var chosen = group
+                .Where(d => d.MaxOutputReportLength >= AsusAuraProtocol.ReportLength)
                 .OrderByDescending(d => d.DevicePath.Contains("MI_02", StringComparison.OrdinalIgnoreCase))
-                .ThenByDescending(d => d.MaxOutputReportLength >= AsusAuraProtocol.ReportLength)
-                .FirstOrDefault(d => d.MaxOutputReportLength >= AsusAuraProtocol.ReportLength || d.MaxFeatureReportLength >= AsusAuraProtocol.ReportLength)
-                ?? group.FirstOrDefault();
+                .FirstOrDefault();
 
-            if (chosen is not null && AsusAuraProtocol.TryGetProduct(group.Key, out var spec))
+            if (chosen is not null && AsusAuraProtocol.TryGetProduct(group.Key.ProductId, out var spec))
             {
-                devices.Add(new AsusAuraDevice(enumerator, chosen, manifest, spec));
+                var idx = pidCounts.GetValueOrDefault(group.Key.ProductId, 0);
+                pidCounts[group.Key.ProductId] = idx + 1;
+                devices.Add(new AsusAuraDevice(enumerator, chosen, manifest, spec, idx));
             }
         }
 
         return devices;
+    }
+
+    private static string GetPhysicalDeviceKey(IHidDeviceDescriptor d)
+    {
+        var normalized = Regex.Replace(d.DevicePath ?? string.Empty, @"&mi_[0-9a-f]{2}.*$", string.Empty, RegexOptions.IgnoreCase);
+        return Regex.Replace(normalized, @"&col[0-9a-f]{2}.*$", string.Empty, RegexOptions.IgnoreCase);
     }
 }
 
@@ -54,16 +63,16 @@ public sealed class AsusAuraDevice : HidRgbDeviceBase
     private readonly AsusAuraProductSpec _spec;
     private readonly string _displayName;
     private readonly string _deviceId;
-    private int _argbLedCount = 30;
-    private int _fixedLedCount = 6;
-    private int _argbHeaderCount = 2;
+    private volatile int _argbLedCount = 30;
+    private volatile int _fixedLedCount = 6;
+    private volatile int _argbHeaderCount = 2;
     private bool _directModeInitialized;
 
     public AsusAuraDevice(
         IHidDeviceEnumerator enumerator,
         IHidDeviceDescriptor descriptor,
         ModuleManifest manifest)
-        : this(enumerator, descriptor, manifest, ResolveSpec(descriptor.ProductId))
+        : this(enumerator, descriptor, manifest, ResolveSpec(descriptor.ProductId), 0)
     {
     }
 
@@ -71,11 +80,13 @@ public sealed class AsusAuraDevice : HidRgbDeviceBase
         IHidDeviceEnumerator enumerator,
         IHidDeviceDescriptor descriptor,
         ModuleManifest manifest,
-        AsusAuraProductSpec spec)
+        AsusAuraProductSpec spec,
+        int instanceIndex = 0)
         : base(enumerator, descriptor, manifest)
     {
         _spec = spec;
-        _deviceId = $"asus-aura-0b05-{descriptor.ProductId:x4}";
+        var suffix = instanceIndex > 0 ? $"-{instanceIndex + 1}" : string.Empty;
+        _deviceId = $"asus-aura-0b05-{descriptor.ProductId:x4}{suffix}";
         _displayName = ResolveDisplayName(descriptor, spec);
     }
 
@@ -202,7 +213,7 @@ public sealed class AsusAuraDevice : HidRgbDeviceBase
             WriteUniformDirectChannel(stream, AsusAuraProtocol.FixedDirectChannel, Math.Max(1, _fixedLedCount), fixedColor);
         }
 
-        var headerCount = Math.Max(1, _argbHeaderCount);
+        var headerCount = Math.Clamp(_argbHeaderCount, 1, 4);
         var colorOffset = _spec.IsMotherboard ? 1 : 0;
         for (var h = 0; h < headerCount; h++)
         {
@@ -213,7 +224,8 @@ public sealed class AsusAuraDevice : HidRgbDeviceBase
 
     public override bool TrySaveHardwareFallback(RgbColor staticColor, double brightness, out string statusMessage)
     {
-        if (Stream is null)
+        var stream = Stream;
+        if (stream is null)
         {
             statusMessage = "ASUS Aura controller is not connected.";
             return false;
@@ -221,14 +233,18 @@ public sealed class AsusAuraDevice : HidRgbDeviceBase
 
         var scaled = staticColor.Scale(brightness);
         var mode = scaled == RgbColor.Black ? AsusAuraProtocol.EffectOff : AsusAuraProtocol.EffectStatic;
-        var totalEffectChannels = Math.Max(3, _argbHeaderCount + 1);
+        var headerCount = Math.Clamp(_argbHeaderCount, 1, 4);
+        var totalEffectChannels = Math.Max(3, headerCount + 1);
+        var fixedLeds = (byte)Math.Clamp(_fixedLedCount, 6, 19);
+        var argbLeds = (byte)Math.Clamp(_argbLedCount, 1, 19);
 
         for (byte ch = 0; ch < totalEffectChannels; ch++)
         {
-            Stream.Write(AsusAuraProtocol.BuildSetEffectMode(ch, mode));
-            Stream.Write(AsusAuraProtocol.BuildSetEffectColor(ch, scaled, (byte)Math.Min(Math.Max(_fixedLedCount, 6), 19)));
+            var chLeds = (_spec.IsMotherboard && ch == 0) ? fixedLeds : argbLeds;
+            stream.Write(AsusAuraProtocol.BuildSetEffectMode(ch, mode));
+            stream.Write(AsusAuraProtocol.BuildSetEffectColor(ch, scaled, chLeds));
         }
-        Stream.Write(AsusAuraProtocol.BuildCommit());
+        stream.Write(AsusAuraProtocol.BuildCommit());
         _directModeInitialized = false;
 
         statusMessage = $"Saved {scaled.ToHex()} static hardware fallback across {totalEffectChannels} Aura channels.";
@@ -290,12 +306,12 @@ public sealed class AsusAuraDevice : HidRgbDeviceBase
             stream.Write(AsusAuraProtocol.BuildConfigQuery());
             Span<byte> resp = stackalloc byte[AsusAuraProtocol.ReportLength];
             var read = stream.Read(resp, TimeSpan.FromMilliseconds(250));
-            if (read >= 34 && resp[1] == 0x30)
+            if (read >= 34 && resp[0] == AsusAuraProtocol.CmdPrefix && resp[1] == 0x30)
             {
-                var argbHeaders = resp[4 + 0x02];
+                var argbHeaders = Math.Min((int)resp[4 + 0x02], 4);
                 var fixedLeds = resp[4 + 0x1B];
                 var changed = false;
-                if (argbHeaders is > 0 and <= 8 && _argbHeaderCount != argbHeaders)
+                if (argbHeaders is > 0 and <= 4 && _argbHeaderCount != argbHeaders)
                 {
                     _argbHeaderCount = argbHeaders;
                     changed = true;

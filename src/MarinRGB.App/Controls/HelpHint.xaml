@@ -5,25 +5,40 @@
              Visibility="{DynamicResource HelpHintVisibility}">
   <Grid VerticalAlignment="Center">
     <ToggleButton x:Name="HelpToggle"
-                  Width="20" Height="20"
+                  Width="24" Height="24"
                   Cursor="Hand"
                   ToolTip="Click for an explanation"
                   AutomationProperties.Name="{Binding Title, ElementName=Root, StringFormat=Help: {0}}">
+      <ToggleButton.Style>
+        <Style TargetType="ToggleButton">
+          <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+          <Style.Triggers>
+            <!-- Prevent clicking '?' while open from closing on StaysOpen=False and immediately reopening -->
+            <DataTrigger Binding="{Binding IsOpen, ElementName=HelpPopup}" Value="True">
+              <Setter Property="IsHitTestVisible" Value="False" />
+            </DataTrigger>
+          </Style.Triggers>
+        </Style>
+      </ToggleButton.Style>
       <ToggleButton.Template>
         <ControlTemplate TargetType="ToggleButton">
-          <Border x:Name="Badge"
-                  Width="20" Height="20"
-                  CornerRadius="10"
-                  Background="{StaticResource ElevatedBrush}"
-                  BorderBrush="{StaticResource BorderStrongBrush}"
-                  BorderThickness="1">
-            <TextBlock x:Name="Glyph"
-                       Text="?"
-                       FontSize="11.5"
-                       FontWeight="SemiBold"
-                       Foreground="{StaticResource TextSecondaryBrush}"
-                       HorizontalAlignment="Center"
-                       VerticalAlignment="Center" />
+          <Border Background="Transparent" Width="24" Height="24">
+            <Border x:Name="Badge"
+                    Width="20" Height="20"
+                    CornerRadius="10"
+                    HorizontalAlignment="Center"
+                    VerticalAlignment="Center"
+                    Background="{StaticResource ElevatedBrush}"
+                    BorderBrush="{StaticResource InputBorderBrush}"
+                    BorderThickness="1">
+              <TextBlock x:Name="Glyph"
+                         Text="?"
+                         FontSize="11.5"
+                         FontWeight="SemiBold"
+                         Foreground="{StaticResource TextSecondaryBrush}"
+                         HorizontalAlignment="Center"
+                         VerticalAlignment="Center" />
+            </Border>
           </Border>
           <ControlTemplate.Triggers>
             <Trigger Property="IsMouseOver" Value="True">
@@ -37,7 +52,8 @@
               <Setter TargetName="Glyph" Property="Foreground" Value="{StaticResource AccentTextBrush}" />
             </Trigger>
             <Trigger Property="IsKeyboardFocused" Value="True">
-              <Setter TargetName="Badge" Property="BorderBrush" Value="{StaticResource AccentBrush}" />
+              <Setter TargetName="Badge" Property="BorderBrush" Value="{StaticResource AccentHoverBrush}" />
+              <Setter TargetName="Badge" Property="BorderThickness" Value="1.6" />
             </Trigger>
           </ControlTemplate.Triggers>
         </ControlTemplate>

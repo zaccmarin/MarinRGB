@@ -36,6 +36,11 @@ jobs:
       - name: Resolve and validate release version
         id: meta
         shell: pwsh
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+          INPUT_VERSION: ${{ inputs.version }}
         run: |
           [xml]$propsXml = Get-Content ".\Directory.Build.props" -Raw
           $propsVersion = $propsXml.Project.PropertyGroup.VersionPrefix
@@ -43,8 +48,8 @@ jobs:
             throw "Could not read <VersionPrefix> from Directory.Build.props."
           }
 
-          if ("${{ github.event_name }}" -eq "push" -and "${{ github.ref_type }}" -eq "tag") {
-            $tag = "${{ github.ref_name }}"
+          if ($env:EVENT_NAME -eq "push" -and $env:REF_TYPE -eq "tag") {
+            $tag = $env:REF_NAME
             $tagVersion = $tag.TrimStart('v')
             if ($tagVersion -ne $propsVersion) {
               throw "Tag version '$tagVersion' does not match Directory.Build.props <VersionPrefix> '$propsVersion'. Update Directory.Build.props before tagging."
@@ -52,9 +57,13 @@ jobs:
             $version = $tagVersion
           }
           else {
-            $override = "${{ inputs.version }}".Trim()
+            $override = "$($env:INPUT_VERSION)".Trim()
             $version = if ($override) { $override.TrimStart('v') } else { $propsVersion }
             $tag = "v$version"
+          }
+
+          if ($version -notmatch '^\d+\.\d+\.\d+$') {
+            throw "Invalid release version '$version'. Expected strict numeric X.Y.Z format for MSI ProductVersion."
           }
 
           $msiName = "MarinRGB-$version-x64.msi"
@@ -69,12 +78,16 @@ jobs:
 
       - name: Build WiX MSI installer
         shell: pwsh
-        run: .\scripts\build-msi.ps1 -Version "${{ steps.meta.outputs.version }}"
+        env:
+          RELEASE_VERSION: ${{ steps.meta.outputs.version }}
+        run: .\scripts\build-msi.ps1 -Version $env:RELEASE_VERSION
 
       - name: Generate SHA256SUMS.txt
         shell: pwsh
+        env:
+          MSI_NAME: ${{ steps.meta.outputs.msi_name }}
         run: |
-          $msiName = "${{ steps.meta.outputs.msi_name }}"
+          $msiName = $env:MSI_NAME
           $msiPath = ".\dist\$msiName"
           if (-not (Test-Path $msiPath)) {
             throw "Expected MSI not found at $msiPath"
@@ -87,14 +100,20 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ steps.meta.outputs.tag }}
+          RELEASE_VERSION: ${{ steps.meta.outputs.version }}
+          MSI_NAME: ${{ steps.meta.outputs.msi_name }}
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_DRAFT: ${{ inputs.draft }}
+          TARGET_SHA: ${{ github.sha }}
         run: |
           $repo = $env:GH_REPO
-          $tag = "${{ steps.meta.outputs.tag }}"
-          $version = "${{ steps.meta.outputs.version }}"
-          $msiName = "${{ steps.meta.outputs.msi_name }}"
+          $tag = $env:RELEASE_TAG
+          $version = $env:RELEASE_VERSION
+          $msiName = $env:MSI_NAME
           $msiPath = ".\dist\$msiName"
           $sumsPath = ".\dist\SHA256SUMS.txt"
-          $isDraft = ("${{ github.event_name }}" -eq "workflow_dispatch" -and "${{ inputs.draft }}" -eq "true")
+          $isDraft = ($env:EVENT_NAME -eq "workflow_dispatch" -and $env:INPUT_DRAFT -eq "true")
 
           $notes = @"
           ## MarinRGB v$version
@@ -124,8 +143,6 @@ jobs:
           if ($releaseExists) {
             gh release upload $tag $msiPath $sumsPath --repo $repo --clobber
             if ($LASTEXITCODE -ne 0) { throw "gh release upload failed with exit code $LASTEXITCODE" }
-            gh release edit $tag --repo $repo --notes-file $notesFile
-            if ($LASTEXITCODE -ne 0) { throw "gh release edit failed with exit code $LASTEXITCODE" }
           }
           else {
             $argsList = @(
@@ -133,7 +150,7 @@ jobs:
               "--repo", $repo,
               "--title", "MarinRGB v$version",
               "--notes-file", $notesFile,
-              "--target", "${{ github.sha }}"
+              "--target", $env:TARGET_SHA
             )
             if ($isDraft) { $argsList += "--draft" }
             & gh @argsList

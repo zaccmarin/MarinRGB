@@ -16,6 +16,7 @@ public partial class MainWindow : Window
     private readonly LibraryView _libraryView;
     private readonly DiagnosticsView _diagnosticsView;
     private bool _exiting;
+    private bool _cleanedUp;
 
     public MainWindow(MainViewModel vm, AppSettings settings)
     {
@@ -39,7 +40,26 @@ public partial class MainWindow : Window
         ContentHost.Children.Add(_diagnosticsView);
 
         _vm.PropertyChanged += OnMainViewModelPropertyChanged;
+        StateChanged += (_, _) => UpdateWindowChromePadding();
         SyncTab();
+        UpdateWindowChromePadding();
+    }
+
+    private void UpdateWindowChromePadding()
+    {
+        if (WindowState == WindowState.Maximized)
+        {
+            // Derive exact Win32 maximized overscan padding from SystemParameters so 100%-200% DPI & multi-monitor edges never clip.
+            var frame = SystemParameters.WindowResizeBorderThickness;
+            var pad = Math.Max(6.0, frame.Left + 3.0);
+            RootChromeBorder.Padding = new Thickness(pad);
+            RootChromeBorder.BorderThickness = new Thickness(0);
+        }
+        else
+        {
+            RootChromeBorder.Padding = new Thickness(0);
+            RootChromeBorder.BorderThickness = new Thickness(1);
+        }
     }
 
     private void OnMainViewModelPropertyChanged(object? sender, PropertyChangedEventArgs e)
@@ -60,7 +80,21 @@ public partial class MainWindow : Window
         _diagnosticsView.Visibility = tab == 4 ? Visibility.Visible : Visibility.Collapsed;
     }
 
+    public void EnsureTrayInitialized()
+    {
+        try { TrayIcon.ForceCreate(enablesEfficiencyMode: false); }
+        catch { }
+    }
+
     public void PrepareForForcedExit() => _exiting = true;
+
+    public void ShutdownCleanup()
+    {
+        if (_cleanedUp) return;
+        _cleanedUp = true;
+        _vm.PropertyChanged -= OnMainViewModelPropertyChanged;
+        try { TrayIcon.Dispose(); } catch { }
+    }
 
     protected override void OnClosing(CancelEventArgs e)
     {
@@ -70,9 +104,14 @@ public partial class MainWindow : Window
             Hide();
             return;
         }
-        _vm.PropertyChanged -= OnMainViewModelPropertyChanged;
-        TrayIcon.Dispose();
+        ShutdownCleanup();
         base.OnClosing(e);
+    }
+
+    protected override void OnClosed(EventArgs e)
+    {
+        ShutdownCleanup();
+        base.OnClosed(e);
     }
 
     private void MinimizeClick(object sender, RoutedEventArgs e) => WindowState = WindowState.Minimized;
@@ -82,7 +121,7 @@ public partial class MainWindow : Window
 
     private void CloseClick(object sender, RoutedEventArgs e) => Close();
 
-    private void TrayShowClick(object sender, RoutedEventArgs e)
+    public void BringToForeground()
     {
         if (!IsVisible)
         {
@@ -93,12 +132,14 @@ public partial class MainWindow : Window
             WindowState = WindowState.Normal;
         }
 
-        // Reliable foreground activation on Windows when restored from the system tray
+        // Reliable foreground activation on Windows when restored from the system tray or second launch
         Topmost = true;
         Topmost = false;
         Activate();
         Focus();
     }
+
+    private void TrayShowClick(object sender, RoutedEventArgs e) => BringToForeground();
 
     private void TrayExitClick(object sender, RoutedEventArgs e)
     {

@@ -8,6 +8,7 @@
     <Grid.RowDefinitions>
       <RowDefinition Height="Auto" />
       <RowDefinition Height="*" />
+      <RowDefinition Height="Auto" />
     </Grid.RowDefinitions>
 
     <!-- Compact Header Toolbar -->
@@ -151,9 +152,10 @@
                               Command="{Binding DataContext.ApplyPresetCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
                               CommandParameter="{Binding}"
                               ToolTip="Apply to PC" />
-                      <Button Content="Save to Device" Style="{StaticResource CompactRomButton}"
+                      <Button Content="Save ROM" Style="{StaticResource CompactRomButton}"
                               Padding="6,4" FontSize="11.5"
                               Margin="4,0,0,0"
+                              IsEnabled="{Binding DataContext.IsBusy, RelativeSource={RelativeSource AncestorType=UserControl}, Converter={StaticResource InverseBool}}"
                               Command="{Binding DataContext.ApplyPresetAndSaveRomCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
                               CommandParameter="{Binding}"
                               ToolTip="Apply and save static colour to onboard memory" />
@@ -164,11 +166,17 @@
             </DataTemplate>
           </ItemsControl.ItemTemplate>
         </ItemsControl>
-
-        <TextBlock Text="{Binding StatusNotice}" Style="{StaticResource SecondaryText}"
-                   Visibility="{Binding StatusNotice, Converter={StaticResource NotEmptyToVis}}"
-                   Margin="0,12,0,0" />
       </StackPanel>
     </ScrollViewer>
+
+    <!-- Sticky Bottom Status Notice -->
+    <Border Grid.Row="2"
+            Background="{StaticResource PanelBrush}"
+            BorderBrush="{StaticResource BorderStrongBrush}"
+            BorderThickness="{StaticResource HairlineTop}"
+            Padding="18,8"
+            Visibility="{Binding StatusNotice, Converter={StaticResource NotEmptyToVis}}">
+      <TextBlock Text="{Binding StatusNotice}" Style="{StaticResource SecondaryText}" TextTrimming="CharacterEllipsis" />
+    </Border>
   </Grid>
 </UserControl>

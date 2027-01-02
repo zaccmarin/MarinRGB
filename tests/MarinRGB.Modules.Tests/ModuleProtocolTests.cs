@@ -1,4 +1,6 @@
+using System.Collections.Immutable;
 using System.Text;
+using LibreHardwareMonitor.Hardware;
 using MarinRGB.Abstractions.Contracts;
 using MarinRGB.Abstractions.Manifests;
 using MarinRGB.Abstractions.Models;
@@ -8,6 +10,7 @@ using MarinRGB.Module.BuiltInEffects;
 using MarinRGB.Module.CorsairNodePro;
 using MarinRGB.Module.GigabyteFusion;
 using MarinRGB.Module.HyperXQuadCast;
+using MarinRGB.Module.LibreHardwareMonitor;
 using MarinRGB.Module.LogitechHidPP;
 using MarinRGB.Module.RadeonLed;
 using MarinRGB.Module.RazerChroma;
@@ -23,7 +26,47 @@ internal sealed record StubHidDescriptor(
     int MaxFeatureReportLength = 65,
     int MaxInputReportLength = 65,
     string? ProductName = null,
-    string? Manufacturer = null) : IHidDeviceDescriptor;
+    string? Manufacturer = null,
+    int UsagePage = 0,
+    int Usage = 0) : IHidDeviceDescriptor;
+
+internal sealed class RecordingHidStream(IHidDeviceDescriptor descriptor) : IHidDeviceStream
+{
+    public IHidDeviceDescriptor Descriptor => descriptor;
+    public List<byte[]> Writes { get; } = new();
+    public List<byte[]> FeatureSets { get; } = new();
+    public int FeatureGetCount { get; private set; }
+    public int ReadCount { get; private set; }
+    public Func<byte[], byte[]?>? OnWriteReply { get; init; }
+    private readonly Queue<byte[]> _readQueue = new();
+
+    public void Write(ReadOnlySpan<byte> report)
+    {
+        var arr = report.ToArray();
+        Writes.Add(arr);
+        var reply = OnWriteReply?.Invoke(arr);
+        if (reply is not null) _readQueue.Enqueue(reply);
+    }
+
+    public int Read(Span<byte> buffer, TimeSpan timeout)
+    {
+        ReadCount++;
+        if (_readQueue.Count == 0) return 0;
+        var next = _readQueue.Dequeue();
+        next.CopyTo(buffer);
+        return next.Length;
+    }
+
+    public void SetFeature(ReadOnlySpan<byte> report) => FeatureSets.Add(report.ToArray());
+
+    public void GetFeature(Span<byte> buffer)
+    {
+        FeatureGetCount++;
+        if (buffer.Length > 1) buffer[1] = 0x02; // Razer ACK status
+    }
+
+    public void Dispose() { }
+}
 
 internal sealed class StubHidEnumerator(params IHidDeviceDescriptor[] descriptors) : IHidDeviceEnumerator
 {
@@ -354,7 +397,7 @@ public sealed class ModuleProtocolTests
         Assert.Equal(0x25, pkt[1]); // 0x20 + 5
         Assert.Equal(1 << 5, pkt[2]);
         Assert.Equal(GigabyteFusionProtocol.EffectStatic, pkt[11]);
-        Assert.Equal(0xFF, pkt[12]);
+        Assert.Equal(GigabyteFusionProtocol.MaxHardwareBrightness, pkt[12]);
         Assert.Equal(0x3A, pkt[14]); // B
         Assert.Equal(0xA7, pkt[15]); // G
         Assert.Equal(0xD4, pkt[16]); // R
@@ -491,7 +534,7 @@ public sealed class ModuleProtocolTests
         Assert.Equal(65, hasteColor.Length);
         Assert.Equal(0x81, hasteColor[1]);
         Assert.Equal(0xD4, hasteColor[2]);
-        Assert.Equal(0x02, hasteColor[8]);
+        Assert.Equal(0x00, hasteColor[8]);
     }
 
     [Fact]
@@ -524,6 +567,253 @@ public sealed class ModuleProtocolTests
         Assert.Equal("G502 HERO", g502.DisplayName);
         Assert.Equal(2, g502.Zones.Count);
     }
+
+    [Fact]
+    public void HidRgbDeviceBase_DeviceCapabilitiesTakePrecedenceOverManifest()
+    {
+        var quadCastManifest = new ModuleManifest
+        {
+            Capabilities = new DeviceCapabilityDescriptor
+            {
+                SupportsHardwareSave = true,
+                KeepAliveIntervalMs = 0,
+                DeviceRoleNote = "QuadCast mic manifest note"
+            }
+        };
+        var enumerator = new StubHidEnumerator(
+            new StubHidDescriptor(0x0951, 0x16E5, "usb://alloy-origins&mi_03", 0, 65, 0));
+
+        var plugin = new HyperXQuadCastPlugin(enumerator, quadCastManifest);
+        var keyboard = Assert.Single(plugin.DiscoverDevices());
+
+        Assert.False(keyboard.Capabilities.SupportsHardwareSave);
+        Assert.Equal(50, keyboard.Capabilities.KeepAliveIntervalMs);
+        Assert.NotEqual("QuadCast mic manifest note", keyboard.Capabilities.DeviceRoleNote);
+    }
+
+    [Fact]
+    public void LogitechHidPP_LiveApplyNeverPersistsToFlash_AndMatchesErrorsAndFunctionId()
+    {
+        var desc = new StubHidDescriptor(0x046D, 0xC547, "usb://logitech-mi02", 20, 0, 20, UsagePage: 0xFF00);
+        var fakeStream = new FakeLogitech8071Stream(desc);
+        var enumerator = new StubHidEnumerator(desc) { OpenFactory = _ => fakeStream };
+        using var dev = new LogitechProXTklDevice(enumerator, desc, new ModuleManifest());
+
+        dev.Connect();
+        fakeStream.Writes.Clear();
+
+        dev.ApplyFrame(RenderFrame.Uniform(1, DateTimeOffset.UtcNow, RgbColor.Gold, 2));
+
+        // Live ApplyFrame on 0x8071 must use volatile flags (0x05) and persist=0 (never persist=1 flash write!).
+        Assert.Contains(fakeStream.Writes, p => p[2] == 0x08 && p[3] == 0x5A && p[5] == 0x03 && p[6] == 0x05);
+        Assert.Contains(fakeStream.Writes, p => p[2] == 0x08 && p[3] == 0x1A && p[16] == 0x00);
+        Assert.DoesNotContain(fakeStream.Writes, p => p[2] == 0x08 && p[3] == 0x1A && p[16] == 0x01);
+
+        // MatchesHidPPResponse checks HID++ 2.0 error format, HID++ 1.0 short error, and exact function ID
+        byte[] err20 = [0x11, 0x01, 0xFF, 0x08, 0x1A, 0x05, 0x00];
+        Assert.True(LogitechHidPPDevice.MatchesHidPPResponse(err20, err20.Length, 0x01, 0x08, 0x1A, out var isErr20));
+        Assert.True(isErr20);
+
+        byte[] err10 = [0x10, 0x02, 0x8F, 0x00, 0x00, 0x09, 0x00];
+        Assert.True(LogitechHidPPDevice.MatchesHidPPResponse(err10, err10.Length, 0x02, 0x00, 0x0A, out var isErr10));
+        Assert.True(isErr10);
+
+        byte[] wrongFn = [0x11, 0x01, 0x08, 0x2A, 0x00, 0x00, 0x00];
+        Assert.False(LogitechHidPPDevice.MatchesHidPPResponse(wrongFn, wrongFn.Length, 0x01, 0x08, 0x1A, out _));
+
+        // Unknown Logitech device on non-HID++ UsagePage (e.g. webcam/wheel) must NOT be probed
+        var webcam = new StubHidDescriptor(0x046D, 0x0892, "usb://logi-webcam", 20, 0, 20, UsagePage: 0x0001);
+        var webcamEnum = new StubHidEnumerator(webcam) { OpenFactory = _ => throw new InvalidOperationException("Must not open non-HID++ device") };
+        Assert.Empty(new LogitechHidPPPlugin(webcamEnum, new ModuleManifest()).DiscoverDevices());
+    }
+
+    [Fact]
+    public void GigabyteFusion_WritesAllChipZonesAndCapsBrightness_AndExposes11ZonesOn5711()
+    {
+        var desc8297 = new StubHidDescriptor(0x048D, 0x8297, "usb://gb-8297", 0, 64, 0);
+        var stream = new RecordingHidStream(desc8297);
+        var enumerator = new StubHidEnumerator(desc8297) { OpenFactory = _ => stream };
+        Assert.True(GigabyteFusionProtocol.TryGetProduct(0x048D, 0x8297, out var spec8297));
+        using var dev = new GigabyteFusionDevice(enumerator, desc8297, new ModuleManifest(), spec8297);
+
+        dev.Connect();
+        stream.FeatureSets.Clear();
+
+        dev.ApplyFrame(RenderFrame.Uniform(1, DateTimeOffset.UtcNow, RgbColor.Gold, 1));
+
+        // Must write all 8 zone registers 0x20..0x27 (not just 0x20!) followed by CmdApply (0x28), with brightness <= 0x64
+        var zoneRegs = stream.FeatureSets
+            .Where(p => p[0] == 0xCC && p[1] is >= 0x20 and <= 0x27)
+            .Select(p => p[1])
+            .Distinct()
+            .OrderBy(b => b)
+            .ToArray();
+        Assert.Equal([0x20, 0x21, 0x22, 0x23, 0x24, 0x25, 0x26, 0x27], zoneRegs);
+        Assert.All(stream.FeatureSets.Where(p => p[1] is >= 0x20 and <= 0x27),
+            p => Assert.True(p[12] <= GigabyteFusionProtocol.MaxHardwareBrightness));
+        Assert.Contains(stream.FeatureSets, p => p[0] == 0xCC && p[1] == GigabyteFusionProtocol.CmdApply);
+
+        // IT5711 exposes 11 zones
+        var desc5711 = new StubHidDescriptor(0x048D, 0x5711, "usb://gb-5711", 0, 64, 0);
+        Assert.True(GigabyteFusionProtocol.TryGetProduct(0x048D, 0x5711, out var spec5711));
+        using var dev5711 = new GigabyteFusionDevice(new StubHidEnumerator(desc5711), desc5711, new ModuleManifest(), spec5711);
+        Assert.Equal(11, dev5711.Zones.Count);
+    }
+
+    [Fact]
+    public void AsusAura_Computes16BitMask_RejectsUndersizedReports_AndDeduplicatesDuplicateControllers()
+    {
+        var pkt = AsusAuraProtocol.BuildSetEffectColor(0x00, RgbColor.Gold, 12);
+        Assert.Equal(0xFF, pkt[3]); // low byte of (1 << 12) - 1 = 0x0FFF
+        Assert.Equal(0x0F, pkt[4]); // high byte
+
+        // Undersized interface (< 65 output bytes) must be rejected (no FirstOrDefault fallback)
+        var undersized = new StubHidDescriptor(0x0B05, 0x19AF, "usb://asus-bad", MaxOutputReportLength: 32, MaxFeatureReportLength: 65);
+        Assert.Empty(new AsusAuraPlugin(new StubHidEnumerator(undersized), new ModuleManifest()).DiscoverDevices());
+
+        // Two distinct physical controllers with same PID must both be discovered with distinct IDs
+        var dup1 = new StubHidDescriptor(0x0B05, 0x1889, @"\\?\hid#vid_0b05&pid_1889#7&111111#0", 65, 65, 65);
+        var dup2 = new StubHidDescriptor(0x0B05, 0x1889, @"\\?\hid#vid_0b05&pid_1889#7&222222#0", 65, 65, 65);
+        var found = new AsusAuraPlugin(new StubHidEnumerator(dup1, dup2), new ModuleManifest()).DiscoverDevices();
+        Assert.Equal(2, found.Count);
+        Assert.NotEqual(found[0].DeviceId, found[1].DeviceId);
+    }
+
+    [Fact]
+    public void CorsairNodePro_TracksPerChannelInitAndSendsFlashSaveCommand()
+    {
+        var desc = new StubHidDescriptor(0x1B1C, 0x0C0B, "usb://corsair-node-pro", 65, 0, 65);
+        var stream = new RecordingHidStream(desc);
+        var enumerator = new StubHidEnumerator(desc) { OpenFactory = _ => stream };
+        using var dev = new CorsairNodeProDevice(enumerator, desc, new ModuleManifest());
+
+        dev.Connect();
+        // Identify only channel 0 -> must NOT prevent channel 1 from getting reset/port-mode init on first ApplyFrame
+        Assert.True(dev.ExecuteAction("ch1_identify", out _));
+        stream.Writes.Clear();
+
+        dev.ApplyFrame(new RenderFrame(1, DateTimeOffset.UtcNow, ImmutableArray.Create(RgbColor.Gold, RgbColor.Cyan)));
+        Assert.Contains(stream.Writes, p => p[1] == CorsairNodeProProtocol.CmdWriteLedReset && p[2] == 1);
+        Assert.Contains(stream.Writes, p => p[1] == CorsairNodeProProtocol.CmdWriteLedPortType && p[2] == 1);
+
+        // Hardware fallback save must issue flash-commit opcode 0x36
+        stream.Writes.Clear();
+        Assert.True(dev.TrySaveHardwareFallback(RgbColor.Gold, 1.0, out _));
+        Assert.Contains(stream.Writes, p => p[1] == CorsairNodeProProtocol.CmdWriteLedSave && p[2] == 0);
+        Assert.Contains(stream.Writes, p => p[1] == CorsairNodeProProtocol.CmdWriteLedSave && p[2] == 1);
+    }
+
+    [Fact]
+    public void RadeonLed_LiveApplySkipsFlashCommit_AndHardwareSaveCommits()
+    {
+        var desc = new StubHidDescriptor(0x2516, 0x014D, "usb://radeon", 65, 0, 65);
+        var stream = new RecordingHidStream(desc);
+        var enumerator = new StubHidEnumerator(desc) { OpenFactory = _ => stream };
+        using var dev = new RadeonLedDevice(enumerator, desc, new ModuleManifest());
+
+        dev.Connect();
+        dev.ApplyFrame(RenderFrame.Uniform(1, DateTimeOffset.UtcNow, RgbColor.Gold, 1));
+        Assert.Contains(stream.Writes, p => p[1] == 0x51 && p[2] == 0x2C);
+        Assert.DoesNotContain(stream.Writes, p => p[1] == 0x51 && p[2] == 0x28);
+
+        stream.Writes.Clear();
+        Assert.True(dev.TrySaveHardwareFallback(RgbColor.Gold, 1.0, out _));
+        Assert.Contains(stream.Writes, p => p[1] == 0x51 && p[2] == 0x28);
+    }
+
+    [Fact]
+    public void RazerChroma_DiscreteLedMouseWritesMultipleLedsAndReadsStatus_AndExcludesNonRgb()
+    {
+        // Non-RGB DeathAdder Essential (0x006E / 0x0071) must not be discovered
+        var nonRgbEnum = new StubHidEnumerator(
+            new StubHidDescriptor(0x1532, 0x006E, "usb://da-essential", 0, 91, 0),
+            new StubHidDescriptor(0x1532, 0x0071, "usb://da-essential-white", 0, 91, 0));
+        Assert.Empty(new RazerChromaPlugin(nonRgbEnum, new ModuleManifest()).DiscoverDevices());
+
+        // EffectNone (Black) must encode data_size=0x06 and num_colors=0x00
+        var offReport = RazerChromaProtocol.BuildStaticColorReport(RgbColor.Black, transactionId: 0x1F, ledId: 0x04);
+        Assert.Equal(0x06, offReport[5]);
+        Assert.Equal(0x00, offReport[10]); // EffectNone
+        Assert.Equal(0x00, offReport[13]); // num_colors = 0
+
+        // DeathAdder V2 (0x0084) must send both Scroll (0x01) and Logo (0x04) LEDs and read status via GetFeature
+        var daV2Desc = new StubHidDescriptor(0x1532, 0x0084, "usb://razer-da-v2&mi_00", 0, 91, 0);
+        var stream = new RecordingHidStream(daV2Desc);
+        var enumerator = new StubHidEnumerator(daV2Desc) { OpenFactory = _ => stream };
+        var dev = Assert.Single(new RazerChromaPlugin(enumerator, new ModuleManifest()).DiscoverDevices());
+        using (dev)
+        {
+            dev.Connect();
+            dev.ApplyFrame(RenderFrame.Uniform(1, DateTimeOffset.UtcNow, RgbColor.Gold, 1));
+            var ledIds = stream.FeatureSets.Select(p => p[10]).ToList(); // 1-byte report ID prefix + offset 9 = index 10
+            Assert.Contains((byte)0x01, ledIds);
+            Assert.Contains((byte)0x04, ledIds);
+            Assert.Equal(stream.FeatureSets.Count, stream.FeatureGetCount);
+        }
+    }
+
+    [Fact]
+    public void LibreHardwareMonitor_SanitizesNonFiniteDutyAndScopesB550HeaderRenaming()
+    {
+        Assert.Throws<ArgumentOutOfRangeException>(() => LibreHardwareMonitorHost.SanitizeDutyForHardware(double.NaN));
+        Assert.Throws<ArgumentOutOfRangeException>(() => LibreHardwareMonitorHost.SanitizeDutyForHardware(double.PositiveInfinity));
+        Assert.Throws<ArgumentOutOfRangeException>(() => LibreHardwareMonitorHost.SanitizeDutyForHardware(double.NegativeInfinity));
+        Assert.Equal(0f, LibreHardwareMonitorHost.SanitizeDutyForHardware(-10));
+        Assert.Equal(100f, LibreHardwareMonitorHost.SanitizeDutyForHardware(125));
+        Assert.Equal(42.5f, LibreHardwareMonitorHost.SanitizeDutyForHardware(42.5));
+
+        // B550-F header map must ONLY apply to Motherboard / SuperIO, never GPU fans!
+        Assert.Equal("CPU Fan", LibreHardwareMonitorHost.MapFriendlyHeaderName("Fan #2", isAsusB550Board: true, HardwareType.SuperIO));
+        Assert.Equal("Fan #2", LibreHardwareMonitorHost.MapFriendlyHeaderName("Fan #2", isAsusB550Board: true, HardwareType.GpuAmd));
+        Assert.Equal("Fan #2", LibreHardwareMonitorHost.MapFriendlyHeaderName("Fan #2", isAsusB550Board: false, HardwareType.SuperIO));
+    }
+
+    [Fact]
+    public void BuiltInEffects_HandlesNonFiniteInputsAndTempReactiveFallbacks()
+    {
+        var effects = new BuiltInEffectsPlugin().CreateEffects().ToDictionary(e => e.Mode);
+        var badCfg = new DeviceLightingConfig
+        {
+            PrimaryColorHex = "#D4A73A",
+            SecondaryColorHex = "#5EA3E0",
+            Brightness = double.NaN,
+            SpeedHz = double.PositiveInfinity,
+            TempMinC = 70,
+            TempMaxC = 70,
+            TempSensorId = ""
+        };
+        var now = DateTimeOffset.UtcNow;
+
+        foreach (var mode in new[] { LightingMode.Static, LightingMode.Breathing, LightingMode.Rainbow, LightingMode.SmoothGradient, LightingMode.TempReactive })
+        {
+            var frame = effects[mode].Evaluate(new EffectContext(1, double.NaN, 0.04, 3, badCfg, TelemetrySnapshot.Empty()), now);
+            Assert.Equal(3, frame.Colors.Length);
+        }
+
+        // TempReactive with real snapshot interpolates cool -> warm -> hot cleanly
+        var hotSnap = new TelemetrySnapshot(
+            now,
+            new Dictionary<string, double> { ["cpu:0"] = 85.0 },
+            new Dictionary<string, double>(),
+            new Dictionary<string, int>(),
+            new Dictionary<string, double>(),
+            [new TemperatureSensorInfo("cpu:0", "CPU", "CPU", 85.0)],
+            Array.Empty<FanChannelInfo>(),
+            IsAvailable: true,
+            StatusMessage: null);
+        var tempCfg = new DeviceLightingConfig
+        {
+            Brightness = 1.0,
+            CoolColorHex = "#0000FF",
+            WarmColorHex = "#FFFF00",
+            HotColorHex = "#FF0000",
+            TempMinC = 35,
+            TempMaxC = 85,
+            TempSensorId = "cpu:0"
+        };
+        var hotFrame = effects[LightingMode.TempReactive].Evaluate(new EffectContext(2, 0, 0.04, 1, tempCfg, hotSnap), now);
+        Assert.Equal(new RgbColor(255, 0, 0), hotFrame.Colors[0]);
+    }
 }
 
 internal sealed class FakeMultiLogitechHidPPStream(IHidDeviceDescriptor descriptor) : IHidDeviceStream
@@ -554,7 +844,10 @@ internal sealed class FakeMultiLogitechHidPPStream(IHidDeviceDescriptor descript
 
         if (name is null)
         {
-            resp[2] = 0xFF; // Error / slot not present
+            resp[2] = 0xFF; // HID++ 2.0 error: [3]=echoed featureIdx, [4]=echoed (fn|swId), [5]=errorCode
+            resp[3] = featureIdx;
+            resp[4] = report[3];
+            resp[5] = 0x05;
             _responses.Enqueue(resp);
             return;
         }

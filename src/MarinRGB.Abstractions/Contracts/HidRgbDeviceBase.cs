@@ -12,10 +12,11 @@ public abstract class HidRgbDeviceBase : IRgbDevice
     private readonly IHidDeviceEnumerator _enumerator;
     private readonly IHidDeviceDescriptor _descriptor;
     private readonly ModuleManifest _manifest;
-    private IHidDeviceStream? _stream;
-    private DeviceCapabilityDescriptor? _cachedCapabilities;
-    private IReadOnlyList<RgbZoneInfo>? _cachedZones;
-    private IReadOnlyList<ModuleControlDescriptor>? _cachedControlDescriptors;
+    private readonly object _lifecycleGate = new();
+    private volatile IHidDeviceStream? _stream;
+    private volatile DeviceCapabilityDescriptor? _cachedCapabilities;
+    private volatile IReadOnlyList<RgbZoneInfo>? _cachedZones;
+    private volatile IReadOnlyList<ModuleControlDescriptor>? _cachedControlDescriptors;
 
     protected HidRgbDeviceBase(
         IHidDeviceEnumerator enumerator,
@@ -42,7 +43,7 @@ public abstract class HidRgbDeviceBase : IRgbDevice
     public bool IsConnected => _stream is not null;
 
     public DeviceCapabilityDescriptor Capabilities =>
-        _cachedCapabilities ??= _manifest.Capabilities ?? CreateDefaultCapabilities();
+        _cachedCapabilities ??= ResolveCapabilities();
 
     public IReadOnlyList<RgbZoneInfo> Zones =>
         _cachedZones ??= BuildZones();
@@ -50,44 +51,91 @@ public abstract class HidRgbDeviceBase : IRgbDevice
     public IReadOnlyList<ModuleControlDescriptor> ControlDescriptors =>
         _cachedControlDescriptors ??= BuildControlDescriptors();
 
+    /// <summary>
+    /// Resolves device-specific capabilities. Device defaults take precedence over module-level
+    /// manifest defaults so multi-family/per-device hardware nuances (keep-alive, ROM save, role notes)
+    /// are preserved, while falling back to manifest notes when omitted by the device.
+    /// </summary>
+    protected virtual DeviceCapabilityDescriptor ResolveCapabilities()
+    {
+        var dev = CreateDefaultCapabilities();
+        var man = _manifest.Capabilities;
+        if (man is null)
+        {
+            return dev;
+        }
+
+        if (string.IsNullOrWhiteSpace(dev.DeviceRoleNote) && !string.IsNullOrWhiteSpace(man.DeviceRoleNote))
+        {
+            dev.DeviceRoleNote = man.DeviceRoleNote;
+        }
+
+        if (string.IsNullOrWhiteSpace(dev.HardwareSaveNote) && !string.IsNullOrWhiteSpace(man.HardwareSaveNote))
+        {
+            dev.HardwareSaveNote = man.HardwareSaveNote;
+        }
+
+        return dev;
+    }
+
     protected abstract DeviceCapabilityDescriptor CreateDefaultCapabilities();
     protected abstract IReadOnlyList<RgbZoneInfo> BuildZones();
     protected virtual IReadOnlyList<ModuleControlDescriptor> BuildControlDescriptors() =>
         Array.Empty<ModuleControlDescriptor>();
 
+    protected void InvalidateCapabilities() => _cachedCapabilities = null;
     protected void InvalidateZones() => _cachedZones = null;
     protected void InvalidateControlDescriptors() => _cachedControlDescriptors = null;
 
     protected IHidDeviceStream RequireStream()
     {
-        if (_stream is null)
+        var stream = _stream;
+        if (stream is null)
         {
             throw new HidIoException(DeviceFailureKind.Disconnected, $"{DisplayName} is not connected.");
         }
-        return _stream;
+        return stream;
     }
 
     public void Connect()
     {
-        if (_stream is not null) return;
-        _stream = _enumerator.Open(_descriptor);
-        try
+        lock (_lifecycleGate)
         {
-            OnConnected(_stream);
-        }
-        catch
-        {
-            Disconnect();
-            throw;
+            if (_stream is not null) return;
+            var opened = _enumerator.Open(_descriptor);
+            _stream = opened;
+            try
+            {
+                OnConnected(opened);
+            }
+            catch
+            {
+                DisconnectLocked();
+                throw;
+            }
         }
     }
 
     public void Disconnect()
     {
-        var stream = _stream;
-        _stream = null;
-        OnDisconnecting();
-        stream?.Dispose();
+        lock (_lifecycleGate)
+        {
+            DisconnectLocked();
+        }
+    }
+
+    private void DisconnectLocked()
+    {
+        var stream = Interlocked.Exchange(ref _stream, null);
+        if (stream is null) return;
+        try
+        {
+            OnDisconnecting();
+        }
+        finally
+        {
+            stream.Dispose();
+        }
     }
 
     protected virtual void OnConnected(IHidDeviceStream stream) { }

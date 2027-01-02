@@ -44,6 +44,7 @@ public sealed class ResilientDeviceProxy : IDisposable
     private readonly SemaphoreSlim _wakeSignal = new(0, 1);
     private readonly Task? _workerTask;
     private readonly object _stateGate = new();
+    private readonly object _ioGate = new();
 
     private RenderFrame? _lastFrame;
     private DateTimeOffset _lastWriteUtc = DateTimeOffset.MinValue;
@@ -53,7 +54,7 @@ public sealed class ResilientDeviceProxy : IDisposable
     private bool _faulted;
     private DeviceFailureKind _failureKind = DeviceFailureKind.None;
     private string? _faultReason;
-    private bool _disposed;
+    private volatile bool _disposed;
 
     public IRgbDevice Device => _device;
     public string DeviceId => _device.DeviceId;
@@ -141,51 +142,80 @@ public sealed class ResilientDeviceProxy : IDisposable
             return false;
         }
 
-        try
+        lock (_ioGate)
         {
-            using var _ = AcquireLock();
-            EnsureConnected();
-            var ok = _device.TrySaveHardwareFallback(color, brightness, out statusMessage);
-            if (ok)
+            if (IsMuted || _disposed)
             {
-                RecordSuccess(updateLastWrite: false);
+                statusMessage = "Device is disabled.";
+                return false;
             }
-            return ok;
-        }
-        catch (Exception ex)
-        {
-            RecordFailure(ex);
-            statusMessage = ex.Message;
-            return false;
+
+            try
+            {
+                using var _ = AcquireLock();
+                EnsureConnected();
+                var ok = _device.TrySaveHardwareFallback(color, brightness, out statusMessage);
+                if (ok)
+                {
+                    RecordSuccess(updateLastWrite: false);
+                }
+                return ok;
+            }
+            catch (Exception ex)
+            {
+                RecordFailure(ex, disconnectDevice: !IsLockTimeout(ex));
+                statusMessage = ex.Message;
+                return false;
+            }
         }
     }
 
     public void UpdateModuleSetting(string key, string value)
     {
-        try
+        if (_disposed) return;
+        lock (_ioGate)
         {
-            using var _ = AcquireLock();
-            _device.UpdateModuleSetting(key, value);
-        }
-        catch (Exception ex)
-        {
-            RecordFailure(ex);
+            if (_disposed) return;
+            try
+            {
+                using var _ = AcquireLock();
+                _device.UpdateModuleSetting(key, value);
+            }
+            catch (Exception ex)
+            {
+                RecordFailure(ex, disconnectDevice: !IsLockTimeout(ex));
+            }
         }
     }
 
     public bool ExecuteAction(string actionKey, out string statusMessage)
     {
-        try
+        if (IsMuted || _disposed)
         {
-            using var _ = AcquireLock();
-            EnsureConnected();
-            return _device.ExecuteAction(actionKey, out statusMessage);
-        }
-        catch (Exception ex)
-        {
-            RecordFailure(ex);
-            statusMessage = ex.Message;
+            statusMessage = "Device is disabled.";
             return false;
+        }
+
+        lock (_ioGate)
+        {
+            if (IsMuted || _disposed)
+            {
+                statusMessage = "Device is disabled.";
+                return false;
+            }
+
+            try
+            {
+                using var _ = AcquireLock();
+                EnsureConnected();
+                return _device.ExecuteAction(actionKey, out statusMessage);
+            }
+            catch (Exception ex)
+            {
+                RecordFailure(ex, disconnectDevice: !IsLockTimeout(ex));
+                statusMessage = ex.Message;
+                return false;
+            }
         }
     }
 
@@ -217,15 +247,20 @@ public sealed class ResilientDeviceProxy : IDisposable
 
         DateTimeOffset lastWriteUtc;
         RenderFrame? cachedFrame;
+        var retryDue = false;
         var now = _clock.UtcNow;
 
         lock (_stateGate)
         {
             if (_muted) return false;
 
-            if (_nextRetryAtUtc is { } retryAt && now < retryAt)
+            if (_nextRetryAtUtc is { } retryAt)
             {
-                return false;
+                if (now < retryAt)
+                {
+                    return false;
+                }
+                retryDue = true;
             }
 
             lastWriteUtc = _lastWriteUtc;
@@ -248,6 +283,24 @@ public sealed class ResilientDeviceProxy : IDisposable
                 frameToSend = latest;
             }
         }
+        else if (retryDue)
+        {
+            // Backoff expired: replay last cached frame to attempt recovery on non-keepalive devices too.
+            if (cachedFrame is { IsEmpty: false } cached)
+            {
+                frameToSend = cached;
+            }
+            else
+            {
+                lock (_stateGate)
+                {
+                    if (_nextRetryAtUtc is { } currentRetry && now >= currentRetry)
+                    {
+                        _nextRetryAtUtc = null;
+                    }
+                }
+            }
+        }
         else if (_device.Capabilities.KeepAliveIntervalMs is > 0 && cachedFrame is { IsEmpty: false } cached)
         {
             var elapsed = now - lastWriteUtc;
@@ -262,18 +315,23 @@ public sealed class ResilientDeviceProxy : IDisposable
             return false;
         }
 
-        try
+        lock (_ioGate)
         {
-            using var _ = AcquireLock();
-            EnsureConnected();
-            _device.ApplyFrame(frame);
-            RecordSuccess(updateLastWrite: true);
-            return true;
-        }
-        catch (Exception ex)
-        {
-            RecordFailure(ex);
-            return false;
+            if (_disposed || IsMuted) return false;
+
+            try
+            {
+                using var _ = AcquireLock();
+                EnsureConnected();
+                _device.ApplyFrame(frame);
+                RecordSuccess(updateLastWrite: true);
+                return true;
+            }
+            catch (Exception ex)
+            {
+                RecordFailure(ex, disconnectDevice: !IsLockTimeout(ex));
+                return false;
+            }
         }
     }
 
@@ -305,7 +363,15 @@ public sealed class ResilientDeviceProxy : IDisposable
             }
             catch
             {
-                // Never let the device worker loop terminate unexpectedly.
+                // Never let the device worker loop terminate unexpectedly, and avoid tight spin.
+                try
+                {
+                    await _clock.Delay(TimeSpan.FromMilliseconds(100), ct).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException)
+                {
+                    break;
+                }
             }
         }
     }
@@ -383,7 +449,12 @@ public sealed class ResilientDeviceProxy : IDisposable
         }
     }
 
-    private void RecordFailure(Exception ex)
+    private static bool IsLockTimeout(Exception ex) =>
+        ex is HidIoException hid &&
+        hid.FailureKind == DeviceFailureKind.IoTimeout &&
+        hid.Message.Contains("acquiring", StringComparison.OrdinalIgnoreCase);
+
+    private void RecordFailure(Exception ex, bool disconnectDevice = true)
     {
         var kind = ex is HidIoException hidEx ? hidEx.FailureKind : DeviceFailureKind.Unknown;
         int failures;
@@ -409,7 +480,10 @@ public sealed class ResilientDeviceProxy : IDisposable
             }
         }
 
-        SafeDisconnect(ex.Message);
+        if (disconnectDevice)
+        {
+            SafeDisconnect(ex.Message);
+        }
 
         _eventBus.Publish(new DeviceFaultedEvent(
             _device.DeviceId,
@@ -433,15 +507,18 @@ public sealed class ResilientDeviceProxy : IDisposable
 
     private void SafeDisconnect(string reason)
     {
-        try
+        lock (_ioGate)
         {
-            if (_device.IsConnected)
+            try
             {
-                _device.Disconnect();
-                _eventBus.Publish(new DeviceDisconnectedEvent(_device.DeviceId, _device.DisplayName, reason, _clock.UtcNow));
+                if (_device.IsConnected)
+                {
+                    _device.Disconnect();
+                    _eventBus.Publish(new DeviceDisconnectedEvent(_device.DeviceId, _device.DisplayName, reason, _clock.UtcNow));
+                }
             }
+            catch { }
         }
-        catch { }
     }
 
     private void ResetBackoffAndWake()

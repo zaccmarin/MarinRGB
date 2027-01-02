@@ -82,7 +82,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         Cooling = new CoolingViewModel(comp, _activeProfile, _settings, ScheduleProfileSave);
         Library = new LibraryViewModel(comp, () => _activeProfile, ApplyProfile, RefreshProfileNames, FlushProfileSaveNow);
         Diagnostics = new DiagnosticsViewModel(comp, _settings);
-        FirstRun = new FirstRunViewModel(Lighting, Cooling, Diagnostics, CompleteFirstRunSetup);
+        FirstRun = new FirstRunViewModel(Lighting, Cooling, Diagnostics, () => _activeProfile.Clone(), ApplyProfile, CompleteFirstRunSetup);
 
         Diagnostics.RequestOpenSetupWizard = () => FirstRun.Open();
         Lighting.DevicesRebuilt += () =>
@@ -137,7 +137,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
     private void FlushPendingPreviews()
     {
-        if (_pendingPreviews.IsEmpty) return;
+        if (_disposed || _pendingPreviews.IsEmpty) return;
 
         // Avoid WPF brush/binding churn when minimized to system tray.
         var mainWindow = Application.Current?.MainWindow;
@@ -167,25 +167,45 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     {
         _subscriptions.Add(_comp.EventBus.Subscribe<TelemetryUpdatedEvent>(evt =>
         {
-            Application.Current?.Dispatcher.BeginInvoke(() => Cooling.UpdateTelemetry(evt.Snapshot));
+            if (_disposed) return;
+            Application.Current?.Dispatcher.BeginInvoke(() =>
+            {
+                if (_disposed) return;
+                Cooling.UpdateTelemetry(evt.Snapshot);
+            });
         }));
 
         _subscriptions.Add(_comp.EventBus.Subscribe<DiagnosticLogEvent>(evt =>
         {
+            if (_disposed) return;
             var line = $"[{evt.TimestampUtc.ToLocalTime():HH:mm:ss}] [{evt.Severity}] {evt.Source}: {evt.Message}";
-            Application.Current?.Dispatcher.BeginInvoke(() => Diagnostics.AppendLog(line));
+            Application.Current?.Dispatcher.BeginInvoke(() =>
+            {
+                if (_disposed) return;
+                Diagnostics.AppendLog(line);
+            });
         }));
 
         _subscriptions.Add(_comp.EventBus.Subscribe<DeviceFaultedEvent>(evt =>
         {
+            if (_disposed) return;
             var line = $"[{evt.TimestampUtc.ToLocalTime():HH:mm:ss}] [FAULT] {evt.DeviceId} ({evt.FailureKind}): {evt.Reason}, retry in {evt.Cooldown.TotalSeconds:0}s";
-            Application.Current?.Dispatcher.BeginInvoke(() => Diagnostics.AppendLog(line));
+            Application.Current?.Dispatcher.BeginInvoke(() =>
+            {
+                if (_disposed) return;
+                Diagnostics.AppendLog(line);
+            });
         }));
 
         _subscriptions.Add(_comp.EventBus.Subscribe<SafetyTripEvent>(evt =>
         {
+            if (_disposed) return;
             var line = $"[{evt.TimestampUtc.ToLocalTime():HH:mm:ss}] [SAFETY] {evt.SourceId}: {evt.Reason} -> {evt.ActionTaken}";
-            Application.Current?.Dispatcher.BeginInvoke(() => Diagnostics.AppendLog(line));
+            Application.Current?.Dispatcher.BeginInvoke(() =>
+            {
+                if (_disposed) return;
+                Diagnostics.AppendLog(line);
+            });
         }));
     }
 
@@ -266,6 +286,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
     private void UpdateStatusBarAndHealth()
     {
+        if (_disposed) return;
         var (online, total, faults) = Lighting.RefreshHealth();
 
         FooterDevicesHasFault = faults > 0;
@@ -395,5 +416,6 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         // Hand hardware control seamlessly back to MarinRGBService (if installed & running).
         _comp.ServiceControl.TrySendCommand("RESUME", out _);
         _comp.Services.Dispose();
+        try { _comp.BusLocks.Dispose(); } catch { }
     }
 }

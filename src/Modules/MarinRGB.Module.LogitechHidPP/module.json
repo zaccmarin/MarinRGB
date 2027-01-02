@@ -18,7 +18,7 @@
     "hardwareSaveNote": "Commits static RGB effect to onboard memory via HID++ 0x8070/0x8071."
   },
   "safetyLimits": {
-    "minWriteIntervalMs": 120,
+    "minWriteIntervalMs": 67,
     "maxConsecutiveErrorsBeforeTrip": 3,
     "busLockScope": "ProcessLocal"
   },

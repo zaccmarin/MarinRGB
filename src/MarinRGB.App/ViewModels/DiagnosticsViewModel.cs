@@ -1,4 +1,5 @@
 using System.Collections.ObjectModel;
+using System.Windows;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using MarinRGB.Abstractions.Manifests;
@@ -97,10 +98,21 @@ public sealed partial class ConflictRowViewModel : ObservableObject
     private async Task ToggleServiceAsync()
     {
         if (IsBusy) return;
+        var currentlyRunning = IsRunning;
+        if (currentlyRunning)
+        {
+            var confirm = MessageBox.Show(
+                $"Stop the '{DisplayName}' ({ServiceName}) Windows service?\n\n{Impact}",
+                "Stop Conflicting Service",
+                MessageBoxButton.YesNo,
+                MessageBoxImage.Warning,
+                MessageBoxResult.No);
+            if (confirm != MessageBoxResult.Yes) return;
+        }
+
         IsBusy = true;
         try
         {
-            var currentlyRunning = IsRunning;
             var (ok, msg) = await Task.Run(() =>
             {
                 var success = currentlyRunning
@@ -122,6 +134,7 @@ public sealed partial class DiagnosticsViewModel : ObservableObject
 {
     private readonly CompositionResult _comp;
     private readonly AppSettings _settings;
+    private readonly SemaphoreSlim _startupToggleGate = new(1, 1);
     private bool _syncingSystemChecks;
 
     public ObservableCollection<ModuleRowViewModel> Modules { get; } = new();
@@ -154,6 +167,14 @@ public sealed partial class DiagnosticsViewModel : ObservableObject
     [ObservableProperty] private bool _showHints;
     [ObservableProperty] private string _statusNotice = string.Empty;
     [ObservableProperty] private bool _isBusy;
+    [ObservableProperty] private bool _isLogPaused;
+
+    public string LogPauseButtonText => IsLogPaused ? "Resume" : "Pause";
+    public bool CanToggleBackgroundService => IsServiceInstalled && !IsBusy;
+
+    partial void OnIsLogPausedChanged(bool value) => OnPropertyChanged(nameof(LogPauseButtonText));
+    partial void OnIsServiceInstalledChanged(bool value) => OnPropertyChanged(nameof(CanToggleBackgroundService));
+    partial void OnIsBusyChanged(bool value) => OnPropertyChanged(nameof(CanToggleBackgroundService));
 
     public Action? RequestOpenSetupWizard { get; set; }
 
@@ -181,6 +202,7 @@ public sealed partial class DiagnosticsViewModel : ObservableObject
             row.Toggled += (item, enabled) =>
             {
                 var restartNeeded = _comp.FeatureFlags.SetModuleEnabled(item.ModuleId, enabled, item.LifecycleMode);
+                _comp.ProfileStore.TrySyncFeatureFlagsToSharedServiceStore();
                 item.RestartPending = restartNeeded;
                 _comp.LightingPipeline.SetModuleMuted(item.ModuleId, !enabled);
                 if (item.ModuleId.Equals("libre-hardware-monitor", StringComparison.OrdinalIgnoreCase))
@@ -209,65 +231,75 @@ public sealed partial class DiagnosticsViewModel : ObservableObject
     [RelayCommand]
     public async Task RefreshSystemChecksAsync()
     {
-        var result = await Task.Run(() =>
-        {
-            var pawn = _comp.PawnIoChecker.Check();
-            var svcStatus = _comp.ServiceControl.GetStatus();
-            var conflicts = _comp.ConflictDetector.Scan().Where(s => s.IsInstalled).ToList();
-            var autoStart = _comp.StartupManager.IsEnabled();
-            var highPriority = _comp.StartupManager.IsHighPriorityEnabled();
-            return (pawn, svcStatus, conflicts, autoStart, highPriority);
-        });
-
-        _syncingSystemChecks = true;
         try
         {
-            PawnIoStateText = result.pawn.State switch
+            var result = await Task.Run(() =>
             {
-                PawnIoState.Running => "Healthy",
-                PawnIoState.InstalledStopped => "Stopped",
-                PawnIoState.Missing => "Missing",
-                _ => result.pawn.State.ToString()
-            };
-            PawnIoSummary = result.pawn.Summary;
-            IsPawnIoHealthy = result.pawn.State == PawnIoState.Running;
-            IsPawnIoMissing = result.pawn.State == PawnIoState.Missing;
+                var pawn = _comp.PawnIoChecker.Check();
+                var svcStatus = _comp.ServiceControl.GetStatus();
+                var conflicts = _comp.ConflictDetector.Scan().Where(s => s.IsInstalled).ToList();
+                var autoStart = _comp.StartupManager.IsEnabled();
+                var highPriority = _comp.StartupManager.IsHighPriorityEnabled();
+                return (pawn, svcStatus, conflicts, autoStart, highPriority);
+            });
 
-            ServiceStateText = result.svcStatus.State switch
+            _syncingSystemChecks = true;
+            try
             {
-                BackgroundServiceState.Running => "Running",
-                BackgroundServiceState.Stopped => "Stopped",
-                BackgroundServiceState.NotInstalled => "Not Installed",
-                _ => result.svcStatus.State.ToString()
-            };
-            ServiceSummary = result.svcStatus.Summary;
-            IsServiceInstalled = result.svcStatus.State != BackgroundServiceState.NotInstalled;
-            IsServiceRunning = result.svcStatus.State == BackgroundServiceState.Running;
-            ServiceActionText = IsServiceRunning ? "Stop Service" : "Start Service";
-
-            Conflicts.Clear();
-            foreach (var svc in result.conflicts)
-            {
-                var row = new ConflictRowViewModel(svc, _comp.ConflictDetector, msg =>
+                PawnIoStateText = result.pawn.State switch
                 {
-                    StatusNotice = msg;
-                    UpdateConflictSummary();
-                });
-                Conflicts.Add(row);
-            }
-            HasInstalledConflicts = Conflicts.Count > 0;
-            UpdateConflictSummary();
+                    PawnIoState.Running => "Healthy",
+                    PawnIoState.InstalledStopped => "Stopped",
+                    PawnIoState.Missing => "Missing",
+                    _ => result.pawn.State.ToString()
+                };
+                PawnIoSummary = result.pawn.Summary;
+                IsPawnIoHealthy = result.pawn.State == PawnIoState.Running;
+                IsPawnIoMissing = result.pawn.State == PawnIoState.Missing;
 
-            StartWithWindows = result.autoStart;
-            IsHighPriorityEnabled = result.highPriority;
-            HighPriorityButtonText = IsHighPriorityEnabled ? "Remove High Priority" : "Enable High Priority";
-            HighPrioritySummary = IsHighPriorityEnabled
-                ? "High Priority active: launches elevated without UAC prompts."
-                : "Enable High Priority once for elevated fan control at launch.";
+                ServiceStateText = result.svcStatus.State switch
+                {
+                    BackgroundServiceState.Running => "Running",
+                    BackgroundServiceState.Stopped => "Stopped",
+                    BackgroundServiceState.NotInstalled => "Not Installed",
+                    _ => result.svcStatus.State.ToString()
+                };
+                ServiceSummary = result.svcStatus.Summary;
+                IsServiceInstalled = result.svcStatus.State != BackgroundServiceState.NotInstalled;
+                IsServiceRunning = result.svcStatus.State == BackgroundServiceState.Running;
+                ServiceActionText = IsServiceRunning ? "Stop Service" : "Start Service";
+
+                Conflicts.Clear();
+                foreach (var svc in result.conflicts)
+                {
+                    var row = new ConflictRowViewModel(svc, _comp.ConflictDetector, msg =>
+                    {
+                        StatusNotice = msg;
+                        UpdateConflictSummary();
+                    });
+                    Conflicts.Add(row);
+                }
+                HasInstalledConflicts = Conflicts.Count > 0;
+                UpdateConflictSummary();
+
+                StartWithWindows = result.autoStart;
+                IsHighPriorityEnabled = result.highPriority;
+                HighPriorityButtonText = IsHighPriorityEnabled ? "Remove High Priority" : "Enable High Priority";
+                HighPrioritySummary = IsHighPriorityEnabled
+                    ? "High Priority active: launches elevated without UAC prompts."
+                    : "Enable High Priority once for elevated fan control at launch.";
+            }
+            finally
+            {
+                _syncingSystemChecks = false;
+            }
         }
-        finally
+        catch (Exception ex)
         {
-            _syncingSystemChecks = false;
+            PawnIoStateText = "Unavailable";
+            ServiceStateText = "Unavailable";
+            ConflictsSummaryText = "System check failed.";
+            StatusNotice = $"System health check failed: {ex.Message}";
         }
     }
 
@@ -285,10 +317,21 @@ public sealed partial class DiagnosticsViewModel : ObservableObject
     private async Task StopAllConflictsAsync()
     {
         if (IsBusy) return;
+        var targets = Conflicts.Where(x => x.IsRunning).ToList();
+        if (targets.Count == 0) return;
+
+        var names = string.Join(", ", targets.Select(t => t.DisplayName));
+        var confirm = MessageBox.Show(
+            $"Stop {targets.Count} conflicting vendor service(s)?\n\n{names}",
+            "Stop Conflicting Services",
+            MessageBoxButton.YesNo,
+            MessageBoxImage.Warning,
+            MessageBoxResult.No);
+        if (confirm != MessageBoxResult.Yes) return;
+
         IsBusy = true;
         try
         {
-            var targets = Conflicts.Where(x => x.IsRunning).ToList();
             var outcomes = await Task.Run(() =>
             {
                 var list = new List<(ConflictRowViewModel Row, bool Stopped)>(targets.Count);
@@ -332,10 +375,21 @@ public sealed partial class DiagnosticsViewModel : ObservableObject
         var exe = Environment.ProcessPath;
         if (string.IsNullOrEmpty(exe) || IsBusy) return;
 
+        var enable = !IsHighPriorityEnabled;
+        if (!enable)
+        {
+            var confirm = MessageBox.Show(
+                "Remove the High Priority scheduled task?\n\nMarinRGB will no longer launch elevated automatically, which may prevent PWM fan control until re-enabled.",
+                "Remove High Priority",
+                MessageBoxButton.YesNo,
+                MessageBoxImage.Warning,
+                MessageBoxResult.No);
+            if (confirm != MessageBoxResult.Yes) return;
+        }
+
         IsBusy = true;
         try
         {
-            var enable = !IsHighPriorityEnabled;
             var msg = await Task.Run(() =>
             {
                 _comp.StartupManager.SetHighPriority(enable, exe, alsoEnableAutoStart: enable, out var m);
@@ -387,8 +441,32 @@ public sealed partial class DiagnosticsViewModel : ObservableObject
     [RelayCommand]
     private void ClearLogs() => LogLines.Clear();
 
+    [RelayCommand]
+    private void ToggleLogPause() => IsLogPaused = !IsLogPaused;
+
+    [RelayCommand]
+    private void CopyAllLogs()
+    {
+        if (LogLines.Count == 0)
+        {
+            StatusNotice = "No log entries to copy.";
+            return;
+        }
+
+        try
+        {
+            Clipboard.SetText(string.Join(Environment.NewLine, LogLines));
+            StatusNotice = $"Copied {LogLines.Count} log line(s) to clipboard.";
+        }
+        catch (Exception ex)
+        {
+            StatusNotice = $"Could not copy logs: {ex.Message}";
+        }
+    }
+
     public void AppendLog(string line)
     {
+        if (IsLogPaused) return;
         LogLines.Insert(0, line);
         if (LogLines.Count > 250) LogLines.RemoveAt(LogLines.Count - 1);
     }
@@ -404,24 +482,39 @@ public sealed partial class DiagnosticsViewModel : ObservableObject
 
     private async Task ApplyStartWithWindowsAsync(bool enabled, string exe)
     {
-        var (ok, msg) = await Task.Run(() =>
+        await _startupToggleGate.WaitAsync();
+        try
         {
-            var success = _comp.StartupManager.SetEnabled(enabled, exe, out var m);
-            return (success, m);
-        });
+            var (ok, msg) = await Task.Run(() =>
+            {
+                var success = _comp.StartupManager.SetEnabled(enabled, exe, out var m);
+                return (success, m);
+            });
 
-        if (ok)
-        {
-            _settings.StartWithWindows = enabled;
-            _comp.ProfileStore.SaveSettings(_settings);
+            if (ok)
+            {
+                _settings.StartWithWindows = enabled;
+                _comp.ProfileStore.SaveSettings(_settings);
+            }
+            else
+            {
+                _syncingSystemChecks = true;
+                StartWithWindows = !enabled;
+                _syncingSystemChecks = false;
+            }
+            StatusNotice = msg;
         }
-        else
+        catch (Exception ex)
         {
             _syncingSystemChecks = true;
             StartWithWindows = !enabled;
             _syncingSystemChecks = false;
+            StatusNotice = $"Could not update startup setting: {ex.Message}";
         }
-        StatusNotice = msg;
+        finally
+        {
+            _startupToggleGate.Release();
+        }
     }
 
     partial void OnMinimizeToTrayChanged(bool value)

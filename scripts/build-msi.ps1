@@ -45,13 +45,17 @@ dotnet publish (Join-Path $root "src\MarinRGB.Service\MarinRGB.Service.csproj") 
 if ($LASTEXITCODE -ne 0) { throw "Failed to publish MarinRGB.Service" }
 
 Write-Host "`n[3/3] Building WiX v6 MSI Installer (v$Version)..."
+$wixOutDir = Join-Path $root "installer\MarinRGB.Installer\bin\Release"
+if (Test-Path $wixOutDir) {
+    Remove-Item $wixOutDir -Recurse -Force
+}
 $wixProj = Join-Path $root "installer\MarinRGB.Installer\MarinRGB.Installer.wixproj"
 dotnet build $wixProj -c Release "-p:StageDir=$stage" "-p:MarinRgbVersion=$Version" --nologo
 if ($LASTEXITCODE -ne 0) { throw "Failed to build WiX MSI installer" }
 
-$builtMsi = Join-Path $root "installer\MarinRGB.Installer\bin\Release\MarinRGB-$Version-x64.msi"
+$builtMsi = Join-Path $wixOutDir "MarinRGB-$Version-x64.msi"
 if (-not (Test-Path $builtMsi)) {
-    $builtMsi = (Get-ChildItem (Join-Path $root "installer\MarinRGB.Installer\bin\Release") -Filter "*.msi" -Recurse | Select-Object -First 1)?.FullName
+    $builtMsi = (Get-ChildItem $wixOutDir -Filter "*.msi" -Recurse | Sort-Object LastWriteTimeUtc -Descending | Select-Object -First 1)?.FullName
 }
 if (-not $builtMsi -or -not (Test-Path $builtMsi)) {
     throw "MSI build completed but no .msi file was found in installer output."

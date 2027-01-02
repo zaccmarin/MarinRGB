@@ -39,24 +39,37 @@ public sealed class ServiceControlClient
 
     public bool TrySendCommand(string command, out string response, int timeoutMs = 400, string? pipeName = null)
     {
-        response = string.Empty;
+        var result = Task.Run(() => TrySendCommandAsync(command, timeoutMs, pipeName, CancellationToken.None))
+            .GetAwaiter().GetResult();
+        response = result.Response;
+        return result.Success;
+    }
+
+    public async Task<(bool Success, string Response)> TrySendCommandAsync(
+        string command,
+        int timeoutMs = 400,
+        string? pipeName = null,
+        CancellationToken cancellationToken = default)
+    {
         try
         {
-            using var client = new NamedPipeClientStream(".", pipeName ?? PipeName, PipeDirection.InOut, PipeOptions.Asynchronous);
-            client.Connect(timeoutMs);
+            await using var client = new NamedPipeClientStream(".", pipeName ?? PipeName, PipeDirection.InOut, PipeOptions.Asynchronous);
+            using var connectCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            connectCts.CancelAfter(Math.Max(50, timeoutMs));
+            await client.ConnectAsync(connectCts.Token).ConfigureAwait(false);
 
-            using var cts = new CancellationTokenSource(Math.Max(timeoutMs, 1000));
+            using var ioCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            ioCts.CancelAfter(Math.Max(timeoutMs, 1000));
             using var writer = new StreamWriter(client, Encoding.UTF8, leaveOpen: true) { AutoFlush = true };
             using var reader = new StreamReader(client, Encoding.UTF8, leaveOpen: true);
 
-            writer.WriteLineAsync(command.Trim().ToUpperInvariant().AsMemory(), cts.Token).GetAwaiter().GetResult();
-            response = reader.ReadLineAsync(cts.Token).AsTask().GetAwaiter().GetResult() ?? "OK";
-            return true;
+            await writer.WriteLineAsync(command.Trim().ToUpperInvariant().AsMemory(), ioCts.Token).ConfigureAwait(false);
+            var response = await reader.ReadLineAsync(ioCts.Token).ConfigureAwait(false) ?? "OK";
+            return (true, response);
         }
         catch (Exception ex)
         {
-            response = ex.Message;
-            return false;
+            return (false, ex.Message);
         }
     }
 

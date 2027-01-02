@@ -1,3 +1,4 @@
+using System.Text.RegularExpressions;
 using MarinRGB.Abstractions.Contracts;
 using MarinRGB.Abstractions.Manifests;
 using MarinRGB.Abstractions.Models;
@@ -26,23 +27,30 @@ public sealed class CorsairNodeProPlugin(IHidDeviceEnumerator enumerator, Module
         var all = enumerator.EnumerateAll();
         var grouped = all
             .Where(d => d.VendorId == CorsairNodeProProtocol.VendorId && CorsairNodeProProtocol.TryGetProduct(d.ProductId, out _))
-            .GroupBy(d => d.ProductId);
+            .GroupBy(d => (d.ProductId, Key: GetPhysicalDeviceKey(d)));
 
         var devices = new List<IRgbDevice>();
+        var pidCounts = new Dictionary<int, int>();
         foreach (var group in grouped)
         {
             var chosen = group
-                .OrderByDescending(d => d.MaxOutputReportLength >= CorsairNodeProProtocol.ReportLength)
-                .FirstOrDefault(d => d.MaxOutputReportLength >= CorsairNodeProProtocol.ReportLength)
-                ?? group.FirstOrDefault();
+                .FirstOrDefault(d => d.MaxOutputReportLength >= CorsairNodeProProtocol.ReportLength);
 
-            if (chosen is not null && CorsairNodeProProtocol.TryGetProduct(group.Key, out var spec))
+            if (chosen is not null && CorsairNodeProProtocol.TryGetProduct(group.Key.ProductId, out var spec))
             {
-                devices.Add(new CorsairNodeProDevice(enumerator, chosen, manifest, spec));
+                var idx = pidCounts.GetValueOrDefault(group.Key.ProductId, 0);
+                pidCounts[group.Key.ProductId] = idx + 1;
+                devices.Add(new CorsairNodeProDevice(enumerator, chosen, manifest, spec, idx));
             }
         }
 
         return devices;
+    }
+
+    private static string GetPhysicalDeviceKey(IHidDeviceDescriptor d)
+    {
+        var normalized = Regex.Replace(d.DevicePath ?? string.Empty, @"&mi_[0-9a-f]{2}.*$", string.Empty, RegexOptions.IgnoreCase);
+        return Regex.Replace(normalized, @"&col[0-9a-f]{2}.*$", string.Empty, RegexOptions.IgnoreCase);
     }
 }
 
@@ -61,17 +69,17 @@ public sealed class CorsairNodeProDevice : HidRgbDeviceBase
 
     private readonly CorsairControllerSpec _spec;
     private readonly string _deviceId;
-    private int _ch1Leds = 48;
-    private int _ch2Leds = 20;
-    private string _ch1Preset = "ll_3";
-    private string _ch2Preset = "strip_2";
-    private bool _swModeInitialized;
+    private volatile int _ch1Leds = 48;
+    private volatile int _ch2Leds = 20;
+    private volatile string _ch1Preset = "ll_3";
+    private volatile string _ch2Preset = "strip_2";
+    private int _swModeInitializedMask;
 
     public CorsairNodeProDevice(
         IHidDeviceEnumerator enumerator,
         IHidDeviceDescriptor descriptor,
         ModuleManifest manifest)
-        : this(enumerator, descriptor, manifest, ResolveSpec(descriptor.ProductId))
+        : this(enumerator, descriptor, manifest, ResolveSpec(descriptor.ProductId), 0)
     {
     }
 
@@ -79,13 +87,15 @@ public sealed class CorsairNodeProDevice : HidRgbDeviceBase
         IHidDeviceEnumerator enumerator,
         IHidDeviceDescriptor descriptor,
         ModuleManifest manifest,
-        CorsairControllerSpec spec)
+        CorsairControllerSpec spec,
+        int instanceIndex = 0)
         : base(enumerator, descriptor, manifest)
     {
         _spec = spec;
-        _deviceId = descriptor.ProductId == CorsairNodeProProtocol.ProductId
+        var suffix = instanceIndex > 0 ? $"-{instanceIndex + 1}" : string.Empty;
+        _deviceId = descriptor.ProductId == CorsairNodeProProtocol.ProductId && instanceIndex == 0
             ? "corsair-node-pro-1b1c-0c0b"
-            : $"corsair-1b1c-{descriptor.ProductId:x4}";
+            : $"corsair-1b1c-{descriptor.ProductId:x4}{suffix}";
     }
 
     private static CorsairControllerSpec ResolveSpec(int productId) =>
@@ -107,7 +117,7 @@ public sealed class CorsairNodeProDevice : HidRgbDeviceBase
         MaxFrameRateHz = 30,
         DeviceCategory = DeviceCategory.Controller,
         DeviceRoleNote = $"{_spec.ChannelCount}-Channel ARGB Controller · 1B1C:{Descriptor.ProductId:X4}",
-        HardwareSaveNote = "Writes Hardware Static effect for boot playback."
+        HardwareSaveNote = "Writes Hardware Static effect to controller flash for boot playback."
     };
 
     protected override IReadOnlyList<RgbZoneInfo> BuildZones() =>
@@ -134,24 +144,18 @@ public sealed class CorsairNodeProDevice : HidRgbDeviceBase
         return list;
     }
 
-    protected override void OnConnected(IHidDeviceStream stream) => _swModeInitialized = false;
-    protected override void OnDisconnecting() => _swModeInitialized = false;
+    protected override void OnConnected(IHidDeviceStream stream) => _swModeInitializedMask = 0;
+    protected override void OnDisconnecting() => _swModeInitializedMask = 0;
 
     public override void ApplyFrame(RenderFrame frame)
     {
         var stream = RequireStream();
         if (frame.IsEmpty) return;
 
-        if (!_swModeInitialized)
+        EnsureChannelSoftwareMode(stream, 0);
+        if (_spec.ChannelCount >= 2)
         {
-            stream.Write(CorsairNodeProProtocol.BuildReset(0));
-            stream.Write(CorsairNodeProProtocol.BuildPortMode(0, CorsairNodeProProtocol.PortModeSoftwarePlayback));
-            if (_spec.ChannelCount >= 2)
-            {
-                stream.Write(CorsairNodeProProtocol.BuildReset(1));
-                stream.Write(CorsairNodeProProtocol.BuildPortMode(1, CorsairNodeProProtocol.PortModeSoftwarePlayback));
-            }
-            _swModeInitialized = true;
+            EnsureChannelSoftwareMode(stream, 1);
         }
 
         var ch1Color = frame.Colors[0];
@@ -163,12 +167,13 @@ public sealed class CorsairNodeProDevice : HidRgbDeviceBase
             WriteUniformChannel(stream, 1, _ch2Leds, ch2Color);
         }
 
-        stream.Write(CorsairNodeProProtocol.CommitPacketSpan);
+        WriteAndDrain(stream, CorsairNodeProProtocol.CommitPacketSpan);
     }
 
     public override bool TrySaveHardwareFallback(RgbColor staticColor, double brightness, out string statusMessage)
     {
-        if (Stream is null)
+        var stream = Stream;
+        if (stream is null)
         {
             statusMessage = $"{_spec.DisplayName} is not connected.";
             return false;
@@ -176,17 +181,17 @@ public sealed class CorsairNodeProDevice : HidRgbDeviceBase
 
         var scaled = staticColor.Scale(brightness);
 
-        SaveChannelHardware(Stream, 0, _ch1Leds, scaled);
+        SaveChannelHardware(stream, 0, _ch1Leds, scaled);
         if (_spec.ChannelCount >= 2)
         {
-            SaveChannelHardware(Stream, 1, _ch2Leds, scaled);
+            SaveChannelHardware(stream, 1, _ch2Leds, scaled);
         }
-        Stream.Write(CorsairNodeProProtocol.CommitPacketSpan);
-        _swModeInitialized = false;
+        WriteAndDrain(stream, CorsairNodeProProtocol.CommitPacketSpan);
+        _swModeInitializedMask = 0;
 
         statusMessage = _spec.ChannelCount >= 2
-            ? $"Saved {scaled.ToHex()} hardware playback to {_spec.DisplayName} (Ch1={_ch1Leds}, Ch2={_ch2Leds} LEDs)."
-            : $"Saved {scaled.ToHex()} hardware playback to {_spec.DisplayName} ({_ch1Leds} LEDs).";
+            ? $"Saved {scaled.ToHex()} hardware playback to {_spec.DisplayName} flash (Ch1={_ch1Leds}, Ch2={_ch2Leds} LEDs)."
+            : $"Saved {scaled.ToHex()} hardware playback to {_spec.DisplayName} flash ({_ch1Leds} LEDs).";
         return true;
     }
 
@@ -244,7 +249,8 @@ public sealed class CorsairNodeProDevice : HidRgbDeviceBase
 
     public override bool ExecuteAction(string actionKey, out string statusMessage)
     {
-        if (Stream is null)
+        var stream = Stream;
+        if (stream is null)
         {
             statusMessage = "Controller is not connected.";
             return false;
@@ -252,14 +258,14 @@ public sealed class CorsairNodeProDevice : HidRgbDeviceBase
 
         if (string.Equals(actionKey, "ch1_identify", StringComparison.OrdinalIgnoreCase))
         {
-            IdentifyChannel(Stream, 0, _ch1Leds);
+            IdentifyChannel(stream, 0, _ch1Leds);
             statusMessage = $"Identified Channel 1 ({_ch1Leds} LEDs).";
             return true;
         }
 
         if (_spec.ChannelCount >= 2 && string.Equals(actionKey, "ch2_identify", StringComparison.OrdinalIgnoreCase))
         {
-            IdentifyChannel(Stream, 1, _ch2Leds);
+            IdentifyChannel(stream, 1, _ch2Leds);
             statusMessage = $"Identified Channel 2 ({_ch2Leds} LEDs).";
             return true;
         }
@@ -268,24 +274,35 @@ public sealed class CorsairNodeProDevice : HidRgbDeviceBase
         return false;
     }
 
+    private void EnsureChannelSoftwareMode(IHidDeviceStream stream, byte channel)
+    {
+        var bit = 1 << channel;
+        if ((_swModeInitializedMask & bit) != 0) return;
+
+        WriteAndDrain(stream, CorsairNodeProProtocol.BuildReset(channel));
+        WriteAndDrain(stream, CorsairNodeProProtocol.BuildPortMode(channel, CorsairNodeProProtocol.PortModeSoftwarePlayback));
+        _swModeInitializedMask |= bit;
+    }
+
     private void IdentifyChannel(IHidDeviceStream stream, byte channel, int ledCount)
     {
-        stream.Write(CorsairNodeProProtocol.BuildReset(channel));
-        stream.Write(CorsairNodeProProtocol.BuildPortMode(channel, CorsairNodeProProtocol.PortModeSoftwarePlayback));
+        WriteAndDrain(stream, CorsairNodeProProtocol.BuildReset(channel));
+        WriteAndDrain(stream, CorsairNodeProProtocol.BuildPortMode(channel, CorsairNodeProProtocol.PortModeSoftwarePlayback));
+        _swModeInitializedMask |= 1 << channel;
         WriteUniformChannel(stream, channel, ledCount, RgbColor.White);
-        stream.Write(CorsairNodeProProtocol.CommitPacketSpan);
-        _swModeInitialized = true;
+        WriteAndDrain(stream, CorsairNodeProProtocol.CommitPacketSpan);
     }
 
     private static void SaveChannelHardware(IHidDeviceStream stream, byte channel, int ledCount, RgbColor color)
     {
-        stream.Write(CorsairNodeProProtocol.BuildReset(channel));
-        stream.Write(CorsairNodeProProtocol.BuildClear(channel));
-        stream.Write(CorsairNodeProProtocol.BuildPortMode(channel, CorsairNodeProProtocol.PortModeHardwarePlayback));
+        WriteAndDrain(stream, CorsairNodeProProtocol.BuildReset(channel));
+        WriteAndDrain(stream, CorsairNodeProProtocol.BuildClear(channel));
+        WriteAndDrain(stream, CorsairNodeProProtocol.BuildPortMode(channel, CorsairNodeProProtocol.PortModeHardwarePlayback));
         if (ledCount > 0)
         {
-            stream.Write(CorsairNodeProProtocol.BuildHardwareStaticGroup(channel, (byte)Math.Min(ledCount, 96), color));
+            WriteAndDrain(stream, CorsairNodeProProtocol.BuildHardwareStaticGroup(channel, (byte)Math.Min(ledCount, 96), color));
         }
+        WriteAndDrain(stream, CorsairNodeProProtocol.BuildSave(channel));
     }
 
     private static void WriteUniformChannel(IHidDeviceStream stream, byte channel, int ledCount, RgbColor color)
@@ -297,12 +314,23 @@ public sealed class CorsairNodeProDevice : HidRgbDeviceBase
         {
             var chunk = Math.Min(CorsairNodeProProtocol.MaxColorsPerChunk, ledCount - offset);
             CorsairNodeProProtocol.WriteUniformColorChannelChunk(packet, channel, (byte)offset, 0, color.R, chunk);
-            stream.Write(packet);
+            WriteAndDrain(stream, packet);
             CorsairNodeProProtocol.WriteUniformColorChannelChunk(packet, channel, (byte)offset, 1, color.G, chunk);
-            stream.Write(packet);
+            WriteAndDrain(stream, packet);
             CorsairNodeProProtocol.WriteUniformColorChannelChunk(packet, channel, (byte)offset, 2, color.B, chunk);
-            stream.Write(packet);
+            WriteAndDrain(stream, packet);
         }
+    }
+
+    private static void WriteAndDrain(IHidDeviceStream stream, ReadOnlySpan<byte> packet)
+    {
+        stream.Write(packet);
+        try
+        {
+            Span<byte> resp = stackalloc byte[17];
+            stream.Read(resp, TimeSpan.FromMilliseconds(50));
+        }
+        catch { }
     }
 
     private static bool TryPresetCount(string preset, out int count)

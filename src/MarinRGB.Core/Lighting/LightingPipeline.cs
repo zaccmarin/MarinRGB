@@ -35,10 +35,11 @@ public sealed class LightingPipeline : IDisposable
     private int _resolvedAnimatedCount;
     private bool _anyTempReactive;
     private long _frameNumber;
+    private long _generation;
     private double _elapsedSeconds;
     private int _targetFps = 25;
     private bool _dirty = true;
-    private bool _disposed;
+    private volatile bool _disposed;
 
     public double CurrentFps { get; private set; }
     public int ActiveAnimatedCount { get; private set; }
@@ -74,9 +75,19 @@ public sealed class LightingPipeline : IDisposable
         List<ResilientDeviceProxy> oldProxies;
         lock (_gate)
         {
+            if (_disposed)
+            {
+                foreach (var device in discoveredDevices)
+                {
+                    try { device.Dispose(); } catch { }
+                }
+                return;
+            }
+
             oldProxies = _proxies.ToList();
             _proxies.Clear();
             _lastEvaluated.Clear();
+            _generation++;
 
             foreach (var device in discoveredDevices)
             {
@@ -149,8 +160,12 @@ public sealed class LightingPipeline : IDisposable
 
     public void Start()
     {
-        if (_loopTask is not null) return;
-        _loopTask = Task.Run(() => RunLoopAsync(_cts.Token));
+        lock (_gate)
+        {
+            ObjectDisposedException.ThrowIf(_disposed, this);
+            if (_loopTask is not null) return;
+            _loopTask = Task.Run(() => RunLoopAsync(_cts.Token));
+        }
     }
 
     /// <summary>
@@ -163,11 +178,12 @@ public sealed class LightingPipeline : IDisposable
         int animated;
         TelemetrySnapshot telemetry;
         long frameNumber;
+        long generation;
         double elapsed;
 
         lock (_gate)
         {
-            if (!_dirty && _resolvedAnimatedCount == 0)
+            if (_disposed || (!_dirty && _resolvedAnimatedCount == 0))
             {
                 CurrentFps = 0.0;
                 ActiveAnimatedCount = 0;
@@ -177,7 +193,8 @@ public sealed class LightingPipeline : IDisposable
             _dirty = false;
             _frameNumber++;
             frameNumber = _frameNumber;
-            _elapsedSeconds += Math.Max(0.0, deltaSeconds);
+            generation = _generation;
+            _elapsedSeconds += double.IsFinite(deltaSeconds) ? Math.Max(0.0, deltaSeconds) : 0.0;
             elapsed = _elapsedSeconds;
             telemetry = _telemetry;
             plan = _resolvedPlans;
@@ -193,54 +210,81 @@ public sealed class LightingPipeline : IDisposable
             var cfg = entry.Config;
             var effect = entry.Effect;
 
-            var zones = proxy.Device.Zones;
-            var zoneCount = Math.Max(1, zones.Count);
-            var ctx = new EffectContext(frameNumber, elapsed, deltaSeconds, zoneCount, cfg, telemetry);
-            var frame = effect.Evaluate(ctx, now);
-
-            // Apply per-zone color/enable overrides when configured on the device.
-            if (!frame.IsEmpty && cfg.Enabled && cfg.Mode != LightingMode.Off && !cfg.SyncWithGlobal && cfg.ZoneOverrides.Count > 0 && zones.Count > 0)
+            RenderFrame frame;
+            try
             {
-                var builder = ImmutableArray.CreateBuilder<RgbColor>(zoneCount);
-                for (var zi = 0; zi < zoneCount; zi++)
+                var zones = proxy.Device.Zones;
+                var zoneCount = Math.Max(1, zones.Count);
+                var ctx = new EffectContext(frameNumber, elapsed, deltaSeconds, zoneCount, cfg, telemetry);
+                frame = effect.Evaluate(ctx, now);
+
+                // Apply per-zone color/enable overrides when configured on the device.
+                if (!frame.IsEmpty && cfg.Enabled && cfg.Mode != LightingMode.Off && !cfg.SyncWithGlobal && cfg.ZoneOverrides.Count > 0 && zones.Count > 0)
                 {
-                    var baseColor = zi < frame.Colors.Length ? frame.Colors[zi] : frame.Colors[0];
-                    var zoneId = zi < zones.Count ? zones[zi].ZoneId : $"zone-{zi}";
-                    if (cfg.ZoneOverrides.TryGetValue(zoneId, out var zc))
+                    var builder = ImmutableArray.CreateBuilder<RgbColor>(zoneCount);
+                    for (var zi = 0; zi < zoneCount; zi++)
                     {
-                        if (!zc.Enabled)
+                        var baseColor = zi < frame.Colors.Length ? frame.Colors[zi] : frame.Colors[0];
+                        var zoneId = zi < zones.Count ? zones[zi].ZoneId : $"zone-{zi}";
+                        if (cfg.ZoneOverrides.TryGetValue(zoneId, out var zc))
                         {
-                            builder.Add(RgbColor.Black);
-                            continue;
+                            if (!zc.Enabled)
+                            {
+                                builder.Add(RgbColor.Black);
+                                continue;
+                            }
+                            if (!zc.UseDeviceColor && RgbColor.TryParseHex(zc.ColorHex, out var customColor))
+                            {
+                                builder.Add(customColor.Scale(cfg.Brightness));
+                                continue;
+                            }
                         }
-                        if (!zc.UseDeviceColor && RgbColor.TryParseHex(zc.ColorHex, out var customColor))
-                        {
-                            builder.Add(customColor.Scale(cfg.Brightness));
-                            continue;
-                        }
+                        builder.Add(baseColor);
                     }
-                    builder.Add(baseColor);
+                    frame = new RenderFrame(frame.FrameNumber, frame.TimestampUtc, builder.MoveToImmutable());
                 }
-                frame = new RenderFrame(frame.FrameNumber, frame.TimestampUtc, builder.MoveToImmutable());
+            }
+            catch (Exception ex)
+            {
+                _eventBus.Publish(new DiagnosticLogEvent(
+                    DiagnosticSeverity.Error,
+                    proxy.DeviceId,
+                    $"Effect '{effect.DisplayName}' evaluation failed: {ex.Message}",
+                    now));
+                continue;
             }
 
-            var changed = true;
+            var changed = false;
             lock (_gate)
             {
-                if (_lastEvaluated.TryGetValue(proxy.DeviceId, out var prev) && prev.HasSameColorsAs(frame))
+                if (_disposed || _generation != generation)
                 {
-                    changed = false;
+                    // Devices were replaced or force-refreshed mid-tick; drop stale evaluation.
+                    return _resolvedAnimatedCount > 0;
                 }
-                else
+
+                if (!_lastEvaluated.TryGetValue(proxy.DeviceId, out var prev) || !prev.HasSameColorsAs(frame))
                 {
                     _lastEvaluated[proxy.DeviceId] = frame;
+                    changed = true;
                 }
             }
 
             if (changed)
             {
                 proxy.EnqueueFrame(frame);
-                FrameEvaluated?.Invoke(proxy.DeviceId, frame);
+                try
+                {
+                    FrameEvaluated?.Invoke(proxy.DeviceId, frame);
+                }
+                catch (Exception ex)
+                {
+                    _eventBus.Publish(new DiagnosticLogEvent(
+                        DiagnosticSeverity.Warning,
+                        "LightingPipeline",
+                        $"FrameEvaluated subscriber error: {ex.Message}",
+                        now));
+                }
             }
         }
 
@@ -261,9 +305,9 @@ public sealed class LightingPipeline : IDisposable
 
         foreach (var (proxy, cfg) in items)
         {
-            var color = cfg.Mode == LightingMode.Off
+            var color = !cfg.Enabled || cfg.Mode == LightingMode.Off
                 ? RgbColor.Black
-                : (RgbColor.TryParseHex(cfg.PrimaryColorHex, out var c) ? c : RgbColor.Gold);
+                : ResolveHardwareFallbackColor(cfg, proxy.Device.Zones);
             var ok = proxy.TrySaveHardwareFallback(color, cfg.Brightness, out var msg);
             results[proxy.DeviceId] = (ok, msg);
         }
@@ -271,10 +315,48 @@ public sealed class LightingPipeline : IDisposable
         return results;
     }
 
+    public static RgbColor ResolveHardwareFallbackColor(DeviceLightingConfig cfg, IReadOnlyList<RgbZoneInfo>? zones = null)
+    {
+        if (!cfg.Enabled || cfg.Mode == LightingMode.Off)
+        {
+            return RgbColor.Black;
+        }
+
+        if (!cfg.SyncWithGlobal && cfg.ZoneOverrides.Count > 0)
+        {
+            if (zones is { Count: > 0 })
+            {
+                foreach (var z in zones)
+                {
+                    if (cfg.ZoneOverrides.TryGetValue(z.ZoneId, out var zc) &&
+                        zc.Enabled && !zc.UseDeviceColor &&
+                        RgbColor.TryParseHex(zc.ColorHex, out var zoneColor))
+                    {
+                        return zoneColor;
+                    }
+                }
+            }
+            else
+            {
+                foreach (var zc in cfg.ZoneOverrides.Values)
+                {
+                    if (zc.Enabled && !zc.UseDeviceColor &&
+                        RgbColor.TryParseHex(zc.ColorHex, out var zoneColor))
+                    {
+                        return zoneColor;
+                    }
+                }
+            }
+        }
+
+        return RgbColor.TryParseHex(cfg.PrimaryColorHex, out var c) ? c : RgbColor.Gold;
+    }
+
     public void ForceRefresh()
     {
         lock (_gate)
         {
+            _generation++;
             _lastEvaluated.Clear();
             _dirty = true;
         }
@@ -319,6 +401,14 @@ public sealed class LightingPipeline : IDisposable
             catch (Exception ex)
             {
                 _eventBus.Publish(new DiagnosticLogEvent(DiagnosticSeverity.Error, "LightingPipeline", ex.Message, _clock.UtcNow));
+                try
+                {
+                    await _clock.Delay(TimeSpan.FromMilliseconds(100), ct).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException)
+                {
+                    break;
+                }
             }
         }
     }
@@ -390,12 +480,18 @@ public sealed class LightingPipeline : IDisposable
 
     public void Dispose()
     {
-        if (_disposed) return;
-        _disposed = true;
-        _cts.Cancel();
-        if (_loopTask is not null)
+        Task? loopTask;
+        lock (_gate)
         {
-            try { _loopTask.Wait(TimeSpan.FromSeconds(1)); } catch { }
+            if (_disposed) return;
+            _disposed = true;
+            _generation++;
+            loopTask = _loopTask;
+        }
+        _cts.Cancel();
+        if (loopTask is not null)
+        {
+            try { loopTask.Wait(TimeSpan.FromSeconds(1)); } catch { }
         }
 
         List<ResilientDeviceProxy> snapshot;

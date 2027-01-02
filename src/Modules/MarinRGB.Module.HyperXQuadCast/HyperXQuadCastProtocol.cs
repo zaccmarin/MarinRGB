@@ -65,8 +65,8 @@ public static class HyperXQuadCastProtocol
         new(VendorId,   0x1734, "HyperX Alloy Origins 60", HyperXDeviceFamily.AlloyKeyboard, KeyboardPacketCount: 5, KeyboardInitByte9: 0x05),
         new(HpVendorId, 0x0C8E, "HyperX Alloy Origins 60", HyperXDeviceFamily.AlloyKeyboard, KeyboardPacketCount: 5, KeyboardInitByte9: 0x05),
         new(HpVendorId, 0x038F, "HyperX Alloy Origins 65", HyperXDeviceFamily.AlloyKeyboard, KeyboardPacketCount: 5, KeyboardInitByte9: 0x05),
-        new(VendorId,   0x1711, "HyperX Alloy Elite 2",    HyperXDeviceFamily.AlloyKeyboard, KeyboardPacketCount: 9, KeyboardInitByte9: 0x00),
-        new(HpVendorId, 0x058F, "HyperX Alloy Elite 2",    HyperXDeviceFamily.AlloyKeyboard, KeyboardPacketCount: 9, KeyboardInitByte9: 0x00),
+        new(VendorId,   0x1711, "HyperX Alloy Elite 2",    HyperXDeviceFamily.AlloyKeyboard, KeyboardPacketCount: 9, KeyboardInitByte9: 0x09),
+        new(HpVendorId, 0x058F, "HyperX Alloy Elite 2",    HyperXDeviceFamily.AlloyKeyboard, KeyboardPacketCount: 9, KeyboardInitByte9: 0x09),
 
         // Mice
         new(VendorId,   0x16D3, "HyperX Pulsefire Surge",   HyperXDeviceFamily.PulsefireSurge),
@@ -240,7 +240,6 @@ public static class HyperXQuadCastProtocol
         buf[0x02] = color.R;
         buf[0x03] = color.G;
         buf[0x04] = color.B;
-        buf[0x08] = 0x02;
     }
 
     public static byte[] BuildPulsefireHasteSetupPacket()

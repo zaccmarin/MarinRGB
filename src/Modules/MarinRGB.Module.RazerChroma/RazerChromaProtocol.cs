@@ -19,6 +19,9 @@ public static class RazerChromaProtocol
 
     public const byte StorageNoSave = 0x00;
     public const byte LedIdZero = 0x00;
+    public const byte LedIdScrollWheel = 0x01;
+    public const byte LedIdLogo = 0x04;
+    public const byte LedIdBacklight = 0x05;
     public const byte EffectNone = 0x00;
     public const byte EffectStatic = 0x01;
 
@@ -30,7 +33,8 @@ public static class RazerChromaProtocol
         Span<byte> target,
         RgbColor color,
         int maxFeatureReportLength,
-        byte transactionId = DefaultTransactionId)
+        byte transactionId = DefaultTransactionId,
+        byte ledId = LedIdZero)
     {
         var hasPrefix = maxFeatureReportLength >= ReportSize + 1;
         var totalLen = hasPrefix ? ReportSize + 1 : ReportSize;
@@ -38,7 +42,7 @@ public static class RazerChromaProtocol
         slice.Clear();
 
         var report = hasPrefix ? slice[1..] : slice;
-        WriteStaticColorReport90(report, color, transactionId);
+        WriteStaticColorReport90(report, color, transactionId, ledId);
         return totalLen;
     }
 
@@ -46,7 +50,8 @@ public static class RazerChromaProtocol
         Span<byte> target,
         byte brightness0To255,
         int maxFeatureReportLength,
-        byte transactionId = DefaultTransactionId)
+        byte transactionId = DefaultTransactionId,
+        byte ledId = LedIdZero)
     {
         var hasPrefix = maxFeatureReportLength >= ReportSize + 1;
         var totalLen = hasPrefix ? ReportSize + 1 : ReportSize;
@@ -54,31 +59,40 @@ public static class RazerChromaProtocol
         slice.Clear();
 
         var report = hasPrefix ? slice[1..] : slice;
-        WriteBrightnessReport90(report, brightness0To255, transactionId);
+        WriteBrightnessReport90(report, brightness0To255, transactionId, ledId);
         return totalLen;
     }
 
-    private static void WriteStaticColorReport90(Span<byte> report, RgbColor color, byte transactionId)
+    private static void WriteStaticColorReport90(Span<byte> report, RgbColor color, byte transactionId, byte ledId)
     {
         report[0] = 0x00; // new command
         report[1] = transactionId;
-        report[5] = 0x09; // data_size
         report[6] = CommandClassExtendedMatrix;
         report[7] = CommandIdSetEffect;
 
         report[8] = StorageNoSave;
-        report[9] = LedIdZero;
-        report[10] = color == RgbColor.Black ? EffectNone : EffectStatic;
-        report[13] = 0x01; // 1 RGB triple
-        report[14] = color.R;
-        report[15] = color.G;
-        report[16] = color.B;
+        report[9] = ledId;
+        if (color == RgbColor.Black)
+        {
+            report[5] = 0x06; // data_size for EffectNone (no RGB payload)
+            report[10] = EffectNone;
+            report[13] = 0x00;
+        }
+        else
+        {
+            report[5] = 0x09; // data_size
+            report[10] = EffectStatic;
+            report[13] = 0x01; // 1 RGB triple
+            report[14] = color.R;
+            report[15] = color.G;
+            report[16] = color.B;
+        }
 
         report[88] = ComputeCrc(report);
         report[89] = 0x00;
     }
 
-    private static void WriteBrightnessReport90(Span<byte> report, byte brightness0To255, byte transactionId)
+    private static void WriteBrightnessReport90(Span<byte> report, byte brightness0To255, byte transactionId, byte ledId)
     {
         report[0] = 0x00;
         report[1] = transactionId;
@@ -86,22 +100,22 @@ public static class RazerChromaProtocol
         report[6] = CommandClassExtendedMatrix;
         report[7] = CommandIdSetBrightness;
         report[8] = StorageNoSave;
-        report[9] = LedIdZero;
+        report[9] = ledId;
         report[10] = brightness0To255;
         report[88] = ComputeCrc(report);
     }
 
-    public static byte[] BuildStaticColorReport(RgbColor color, byte transactionId = DefaultTransactionId)
+    public static byte[] BuildStaticColorReport(RgbColor color, byte transactionId = DefaultTransactionId, byte ledId = LedIdZero)
     {
         var report = new byte[ReportSize];
-        WriteStaticColorReport90(report, color, transactionId);
+        WriteStaticColorReport90(report, color, transactionId, ledId);
         return report;
     }
 
-    public static byte[] BuildBrightnessReport(byte brightness0To255, byte transactionId = DefaultTransactionId)
+    public static byte[] BuildBrightnessReport(byte brightness0To255, byte transactionId = DefaultTransactionId, byte ledId = LedIdZero)
     {
         var report = new byte[ReportSize];
-        WriteBrightnessReport90(report, brightness0To255, transactionId);
+        WriteBrightnessReport90(report, brightness0To255, transactionId, ledId);
         return report;
     }
 

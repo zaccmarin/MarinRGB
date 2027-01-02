@@ -1,3 +1,4 @@
+using System.Text.RegularExpressions;
 using MarinRGB.Abstractions.Contracts;
 using MarinRGB.Abstractions.Manifests;
 using MarinRGB.Abstractions.Models;
@@ -26,24 +27,32 @@ public sealed class RazerChromaPlugin(IHidDeviceEnumerator enumerator, ModuleMan
         var all = enumerator.EnumerateAll();
         var grouped = all
             .Where(d => d.VendorId == RazerChromaProtocol.VendorId && RazerDeviceCatalog.TryGet(d.ProductId, out _))
-            .GroupBy(d => d.ProductId);
+            .GroupBy(d => (d.ProductId, Key: GetPhysicalDeviceKey(d)));
 
         var devices = new List<IRgbDevice>();
+        var pidCounts = new Dictionary<int, int>();
         foreach (var group in grouped)
         {
             var chosen = group
-                .OrderByDescending(d => d.MaxFeatureReportLength >= RazerChromaProtocol.ReportSize)
-                .ThenByDescending(d => d.DevicePath.Contains("MI_00", StringComparison.OrdinalIgnoreCase))
-                .FirstOrDefault(d => d.MaxFeatureReportLength >= RazerChromaProtocol.ReportSize)
-                ?? group.FirstOrDefault();
+                .Where(d => d.MaxFeatureReportLength >= RazerChromaProtocol.ReportSize)
+                .OrderByDescending(d => d.DevicePath.Contains("MI_00", StringComparison.OrdinalIgnoreCase))
+                .FirstOrDefault();
 
-            if (chosen is not null && RazerDeviceCatalog.TryGet(group.Key, out var spec))
+            if (chosen is not null && RazerDeviceCatalog.TryGet(group.Key.ProductId, out var spec))
             {
-                devices.Add(new RazerChromaDevice(enumerator, chosen, manifest, spec));
+                var idx = pidCounts.GetValueOrDefault(group.Key.ProductId, 0);
+                pidCounts[group.Key.ProductId] = idx + 1;
+                devices.Add(new RazerChromaDevice(enumerator, chosen, manifest, spec, idx));
             }
         }
 
         return devices;
+    }
+
+    private static string GetPhysicalDeviceKey(IHidDeviceDescriptor d)
+    {
+        var normalized = Regex.Replace(d.DevicePath ?? string.Empty, @"&mi_[0-9a-f]{2}.*$", string.Empty, RegexOptions.IgnoreCase);
+        return Regex.Replace(normalized, @"&col[0-9a-f]{2}.*$", string.Empty, RegexOptions.IgnoreCase);
     }
 }
 
@@ -57,13 +66,15 @@ public class RazerChromaDevice : HidRgbDeviceBase
         IHidDeviceEnumerator enumerator,
         IHidDeviceDescriptor descriptor,
         ModuleManifest manifest,
-        RazerDeviceSpec spec)
+        RazerDeviceSpec spec,
+        int instanceIndex = 0)
         : base(enumerator, descriptor, manifest)
     {
         _spec = spec;
-        _deviceId = descriptor.ProductId == RazerChromaProtocol.GoliathusExtendedProductId
+        var suffix = instanceIndex > 0 ? $"-{instanceIndex + 1}" : string.Empty;
+        _deviceId = descriptor.ProductId == RazerChromaProtocol.GoliathusExtendedProductId && instanceIndex == 0
             ? "razer-goliathus-1532-0c02"
-            : $"razer-1532-{descriptor.ProductId:x4}";
+            : $"razer-1532-{descriptor.ProductId:x4}{suffix}";
     }
 
     public override string DeviceId => _deviceId;
@@ -72,6 +83,7 @@ public class RazerChromaDevice : HidRgbDeviceBase
     public override string Vendor => "Razer";
     public override DeviceCategory Category => DeviceCategory.Peripheral;
     public byte TransactionId => _spec.TransactionId;
+    public byte[] LedIds => _spec.EffectiveLedIds;
 
     protected override DeviceCapabilityDescriptor CreateDefaultCapabilities() => new()
     {
@@ -83,10 +95,28 @@ public class RazerChromaDevice : HidRgbDeviceBase
         HardwareSaveNote = "Software-controlled; re-applied automatically by MarinRGB at logon."
     };
 
-    protected override IReadOnlyList<RgbZoneInfo> BuildZones() =>
-    [
-        new("primary", _spec.ZoneName, 1, false)
-    ];
+    protected override IReadOnlyList<RgbZoneInfo> BuildZones()
+    {
+        var leds = _spec.EffectiveLedIds;
+        if (leds.Length <= 1)
+        {
+            return [new("primary", _spec.ZoneName, 1, false)];
+        }
+
+        var zones = new List<RgbZoneInfo>(leds.Length);
+        foreach (var ledId in leds)
+        {
+            var (id, name) = ledId switch
+            {
+                RazerChromaProtocol.LedIdScrollWheel => ("scroll", "Scroll Wheel"),
+                RazerChromaProtocol.LedIdLogo => ("logo", "Logo"),
+                RazerChromaProtocol.LedIdBacklight => ("backlight", "Underglow / Backlight"),
+                _ => ($"led{ledId:x2}", _spec.ZoneName)
+            };
+            zones.Add(new RgbZoneInfo(id, name, 1, false));
+        }
+        return zones;
+    }
 
     protected override void OnConnected(IHidDeviceStream stream) => _brightnessInitialized = false;
     protected override void OnDisconnecting() => _brightnessInitialized = false;
@@ -97,19 +127,38 @@ public class RazerChromaDevice : HidRgbDeviceBase
         if (frame.IsEmpty) return;
 
         Span<byte> buf = stackalloc byte[RazerChromaProtocol.ReportSize + 1];
+        Span<byte> reply = stackalloc byte[RazerChromaProtocol.ReportSize + 1];
         var maxFeatLen = stream.Descriptor.MaxFeatureReportLength;
+        var leds = _spec.EffectiveLedIds;
 
         if (!_brightnessInitialized)
         {
-            var brightLen = RazerChromaProtocol.WriteBrightnessReportForStream(buf, 255, maxFeatLen, _spec.TransactionId);
-            stream.SetFeature(buf[..brightLen]);
-            Thread.Sleep(5);
+            foreach (var ledId in leds)
+            {
+                var brightLen = RazerChromaProtocol.WriteBrightnessReportForStream(buf, 255, maxFeatLen, _spec.TransactionId, ledId);
+                SendAndAck(stream, buf[..brightLen], reply[..brightLen]);
+            }
             _brightnessInitialized = true;
         }
 
-        var color = frame.Colors[0];
-        var reportLen = RazerChromaProtocol.WriteStaticColorReportForStream(buf, color, maxFeatLen, _spec.TransactionId);
-        stream.SetFeature(buf[..reportLen]);
+        for (var i = 0; i < leds.Length; i++)
+        {
+            var color = frame.Colors[Math.Min(i, frame.Colors.Length - 1)];
+            var reportLen = RazerChromaProtocol.WriteStaticColorReportForStream(buf, color, maxFeatLen, _spec.TransactionId, leds[i]);
+            SendAndAck(stream, buf[..reportLen], reply[..reportLen]);
+        }
+    }
+
+    private static void SendAndAck(IHidDeviceStream stream, ReadOnlySpan<byte> request, Span<byte> reply)
+    {
+        stream.SetFeature(request);
+        Thread.Sleep(2);
+        try
+        {
+            reply.Clear();
+            stream.GetFeature(reply);
+        }
+        catch { }
     }
 
     public override bool TrySaveHardwareFallback(RgbColor staticColor, double brightness, out string statusMessage)

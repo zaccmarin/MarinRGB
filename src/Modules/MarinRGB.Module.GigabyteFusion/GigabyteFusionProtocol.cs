@@ -24,6 +24,15 @@ public static class GigabyteFusionProtocol
     public const byte EffectStatic = 0x01;
 
     public const int ZoneCount = 8;
+    public const int It5711ZoneCount = 11;
+    public const byte MaxHardwareBrightness = 0x64; // IT8297/IT5702/IT5711 use 0..100 (0x00..0x64)
+
+    public static int GetZoneCount(int productId) => productId switch
+    {
+        0x5711 => It5711ZoneCount,
+        0xA100 => 1,
+        _ => ZoneCount
+    };
 
     public static readonly IReadOnlyList<GigabyteFusionProductSpec> SupportedProducts =
     [
@@ -41,19 +50,20 @@ public static class GigabyteFusionProtocol
         ProductMap.TryGetValue((vendorId, productId), out spec);
 
     /// <summary>
-    /// Writes a 64-byte IT8297/IT5702 zone effect packet (Report ID 0xCC, command 0x20 + zoneIndex, BGR color at [14..16]).
-    /// Pass zoneIndex = -1 to target all zones in a single broadcast packet.
+    /// Writes a 64-byte IT8297/IT5702/IT5711 zone effect packet (Report ID 0xCC, command 0x20 + zoneIndex, BGR color at [14..16]).
+    /// Note: ITE zone registers 0x20..0x2A each configure one individual header; pass explicit zone indices 0..N-1 for ITE chips.
     /// </summary>
     public static void WriteZoneEffectPacket(
         Span<byte> buf,
         int zoneIndex,
         int productId,
         RgbColor color,
-        byte brightness = 0xFF)
+        byte brightness = MaxHardwareBrightness)
     {
         buf.Clear();
         buf[0] = ReportId;
 
+        var maxZones = GetZoneCount(productId);
         uint zoneMask;
         if (zoneIndex < 0 || productId == 0xA100)
         {
@@ -62,14 +72,14 @@ public static class GigabyteFusionProtocol
         }
         else
         {
-            var clamped = Math.Clamp(zoneIndex, 0, ZoneCount - 1);
+            var clamped = Math.Clamp(zoneIndex, 0, Math.Max(0, maxZones - 1));
             buf[1] = (byte)(CmdZoneBase + clamped);
             zoneMask = 1u << clamped;
         }
 
         BinaryPrimitives.WriteUInt32LittleEndian(buf.Slice(2, 4), zoneMask);
         buf[11] = color == RgbColor.Black ? EffectNone : EffectStatic;
-        buf[12] = brightness;
+        buf[12] = Math.Min(brightness, MaxHardwareBrightness);
         buf[13] = 0x00;
 
         // Hardware expects little-endian 0x00RRGGBB -> [14]=B, [15]=G, [16]=R, [17]=0x00
@@ -79,10 +89,18 @@ public static class GigabyteFusionProtocol
         buf[17] = 0x00;
     }
 
-    public static byte[] BuildZoneEffectPacket(int zoneIndex, int productId, RgbColor color, byte brightness = 0xFF)
+    public static byte[] BuildZoneEffectPacket(int zoneIndex, int productId, RgbColor color, byte brightness = MaxHardwareBrightness)
     {
         var buf = new byte[ReportLength];
         WriteZoneEffectPacket(buf, zoneIndex, productId, color, brightness);
+        return buf;
+    }
+
+    public static byte[] BuildInitPacket()
+    {
+        var buf = new byte[ReportLength];
+        buf[0] = ReportId;
+        buf[1] = CmdInit;
         return buf;
     }
 

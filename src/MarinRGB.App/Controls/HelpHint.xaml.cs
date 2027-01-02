@@ -1,5 +1,6 @@
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Input;
 
 namespace MarinRGB.App.Controls;
 
@@ -48,5 +49,13 @@ public partial class HelpHint : UserControl
     public HelpHint()
     {
         InitializeComponent();
+        PreviewKeyDown += (_, e) =>
+        {
+            if (e.Key == Key.Escape && HelpPopup.IsOpen)
+            {
+                HelpPopup.IsOpen = false;
+                e.Handled = true;
+            }
+        };
     }
 }

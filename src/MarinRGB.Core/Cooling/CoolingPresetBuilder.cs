@@ -8,28 +8,33 @@ namespace MarinRGB.Core.Cooling;
 /// </summary>
 public static class CoolingPresetBuilder
 {
-    public static bool IsPumpOrWaterHeader(string? hardwareName)
-    {
-        if (string.IsNullOrWhiteSpace(hardwareName)) return false;
-        var lower = hardwareName.ToLowerInvariant();
-        return lower.Contains("pump") || lower.Contains("water") || lower.Contains("w_pump");
-    }
+    public static bool IsPumpOrWaterHeader(string? name) =>
+        DefaultFanSafetyPolicy.IsPumpHeader(name);
 
-    public static bool IsCpuOrAioHeader(string? hardwareName)
-    {
-        if (string.IsNullOrWhiteSpace(hardwareName)) return false;
-        var lower = hardwareName.ToLowerInvariant();
-        return lower.Contains("cpu") || lower.Contains("aio");
-    }
+    public static bool IsPumpOrWaterHeader(FanCurveConfig config) =>
+        DefaultFanSafetyPolicy.IsPumpHeader(config.HardwareName) ||
+        DefaultFanSafetyPolicy.IsPumpHeader(config.Alias);
+
+    public static bool IsCpuOrAioHeader(string? name) =>
+        DefaultFanSafetyPolicy.IsCpuHeader(name);
+
+    public static bool IsCpuHeader(FanCurveConfig config) =>
+        !IsPumpOrWaterHeader(config) &&
+        (DefaultFanSafetyPolicy.IsCpuHeader(config.HardwareName) ||
+         DefaultFanSafetyPolicy.IsCpuHeader(config.Alias));
 
     public static double ResolveSafeFloor(FanCurveConfig config, double? recommendedMinFloor = null)
     {
-        var baseFloor = Math.Max(config.MinSafetyFloorPercent, recommendedMinFloor ?? 0.0);
-        if (IsPumpOrWaterHeader(config.HardwareName))
+        var configuredFloor = double.IsFinite(config.MinSafetyFloorPercent) ? config.MinSafetyFloorPercent : 20.0;
+        var recFloor = recommendedMinFloor.HasValue && double.IsFinite(recommendedMinFloor.Value)
+            ? recommendedMinFloor.Value
+            : 0.0;
+        var baseFloor = Math.Max(configuredFloor, recFloor);
+        if (IsPumpOrWaterHeader(config))
         {
-            return Math.Clamp(Math.Max(baseFloor, 35.0), 0.0, 100.0);
+            return Math.Clamp(Math.Max(baseFloor, DefaultFanSafetyPolicy.PumpHardFloorPercent), 0.0, 100.0);
         }
-        if (IsCpuOrAioHeader(config.HardwareName))
+        if (IsCpuHeader(config))
         {
             return Math.Clamp(Math.Max(baseFloor, 25.0), 0.0, 100.0);
         }
@@ -55,8 +60,8 @@ public static class CoolingPresetBuilder
         config.Enabled = true;
         config.Mode = FanControlMode.Curve;
 
-        var isPump = IsPumpOrWaterHeader(config.HardwareName);
-        var isCpu = IsCpuOrAioHeader(config.HardwareName);
+        var isPump = IsPumpOrWaterHeader(config);
+        var isCpu = IsCpuHeader(config);
 
         var spec = preset switch
         {

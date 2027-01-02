@@ -1,4 +1,5 @@
 using System.Collections;
+using System.Collections.Concurrent;
 using System.Reflection;
 using MarinRGB.Abstractions.Contracts;
 using MarinRGB.Core.Lighting;
@@ -71,7 +72,21 @@ public sealed class ArchitectureGuardTests
     [Fact]
     public void CoreAndAbstractions_HaveNoPublicStaticMutableCollections()
     {
-        var mutableTypes = new[] { typeof(List<>), typeof(Dictionary<,>), typeof(HashSet<>) };
+        var mutableTypes = new[]
+        {
+            typeof(List<>),
+            typeof(Dictionary<,>),
+            typeof(HashSet<>),
+            typeof(ConcurrentDictionary<,>),
+            typeof(Queue<>),
+            typeof(Stack<>)
+        };
+
+        bool IsMutableCollectionType(Type t)
+        {
+            if (t.IsArray) return true;
+            return t.IsGenericType && mutableTypes.Contains(t.GetGenericTypeDefinition());
+        }
 
         foreach (var asm in new[] { AbstractionsAsm, CoreAsm })
         {
@@ -79,17 +94,20 @@ public sealed class ArchitectureGuardTests
             {
                 foreach (var field in type.GetFields(BindingFlags.Public | BindingFlags.Static))
                 {
-                    if (field.IsInitOnly) continue;
-                    var isMutableCollection = field.FieldType.IsGenericType &&
-                                              mutableTypes.Contains(field.FieldType.GetGenericTypeDefinition());
-                    Assert.False(isMutableCollection, $"Public static mutable field found: {type.FullName}.{field.Name}");
+                    Assert.False(IsMutableCollectionType(field.FieldType), $"Public static mutable field found: {type.FullName}.{field.Name}");
                 }
 
                 foreach (var prop in type.GetProperties(BindingFlags.Public | BindingFlags.Static))
                 {
-                    if (prop.SetMethod is not { IsPublic: true }) continue;
-                    var isCollection = typeof(IEnumerable).IsAssignableFrom(prop.PropertyType) && prop.PropertyType != typeof(string);
-                    Assert.False(isCollection, $"Public static mutable collection property found: {type.FullName}.{prop.Name}");
+                    if (IsMutableCollectionType(prop.PropertyType))
+                    {
+                        Assert.Fail($"Public static mutable collection property found: {type.FullName}.{prop.Name}");
+                    }
+                    if (prop.SetMethod is { IsPublic: true })
+                    {
+                        var isCollection = typeof(IEnumerable).IsAssignableFrom(prop.PropertyType) && prop.PropertyType != typeof(string);
+                        Assert.False(isCollection, $"Public static mutable collection property found: {type.FullName}.{prop.Name}");
+                    }
                 }
             }
         }

@@ -11,15 +11,17 @@ namespace MarinRGB.Core.SystemIntegration;
 public static class AppLifecycleSignals
 {
     public const string LocalShutdownEventName = @"Local\MarinRGB.ShutdownEvent";
+    public const string LocalActivateEventName = @"Local\MarinRGB.ActivateEvent";
 
     public static IDisposable StartShutdownListener(Action onShutdownRequested, string? eventNameOverride = null)
     {
         var name = string.IsNullOrWhiteSpace(eventNameOverride) ? LocalShutdownEventName : eventNameOverride;
-        var waitHandle = CreateShutdownEventHandle(name);
-        var fired = 0;
+        var waitHandle = CreateSessionEventHandle(name, EventResetMode.ManualReset);
+        // Clear any stale signaled state if a previous instance or installer left the handle open briefly.
+        try { waitHandle.Reset(); } catch { }
 
-        RegisteredWaitHandle? registration = null;
-        registration = ThreadPool.RegisterWaitForSingleObject(
+        var fired = 0;
+        var registration = ThreadPool.RegisterWaitForSingleObject(
             waitHandle,
             (_, timedOut) =>
             {
@@ -33,6 +35,46 @@ public static class AppLifecycleSignals
             executeOnlyOnce: true);
 
         return new ListenerRegistration(registration, waitHandle);
+    }
+
+    public static IDisposable StartActivateListener(Action onActivateRequested, string? eventNameOverride = null)
+    {
+        var name = string.IsNullOrWhiteSpace(eventNameOverride) ? LocalActivateEventName : eventNameOverride;
+        var waitHandle = CreateSessionEventHandle(name, EventResetMode.AutoReset);
+        try { waitHandle.Reset(); } catch { }
+
+        var registration = ThreadPool.RegisterWaitForSingleObject(
+            waitHandle,
+            (_, timedOut) =>
+            {
+                if (timedOut) return;
+                try { onActivateRequested(); }
+                catch { }
+            },
+            state: null,
+            millisecondsTimeOutInterval: Timeout.Infinite,
+            executeOnlyOnce: false);
+
+        return new ListenerRegistration(registration, waitHandle);
+    }
+
+    public static bool SignalActivateExistingInstance(string? eventNameOverride = null)
+    {
+        var name = string.IsNullOrWhiteSpace(eventNameOverride) ? LocalActivateEventName : eventNameOverride;
+        try
+        {
+            if (EventWaitHandle.TryOpenExisting(name, out var handle))
+            {
+                using (handle)
+                {
+                    handle.Set();
+                    return true;
+                }
+            }
+        }
+        catch { }
+
+        return false;
     }
 
     public static bool SignalGracefulShutdown(TimeSpan? waitForExit = null, string? eventNameOverride = null, bool waitForProcessExit = true)
@@ -53,7 +95,7 @@ public static class AppLifecycleSignals
         }
         catch { }
 
-        if (waitForProcessExit)
+        if (waitForProcessExit && signaled)
         {
             var timeout = waitForExit ?? TimeSpan.FromSeconds(3);
             var deadline = DateTime.UtcNow + timeout;
@@ -116,23 +158,52 @@ public static class AppLifecycleSignals
                 : targetUserName;
             bareUser = bareUser.Trim();
 
-            if (!string.IsNullOrWhiteSpace(bareUser) &&
-                !bareUser.Equals("SYSTEM", StringComparison.OrdinalIgnoreCase))
+            if (IsSafeUserProfileSegment(bareUser))
             {
                 var systemDrive = Path.GetPathRoot(Environment.SystemDirectory) ?? @"C:\";
-                var usersDir = Path.Combine(systemDrive, "Users");
-                TryDeleteDirectory(Path.Combine(usersDir, bareUser, "AppData", "Roaming", "MarinRGB"));
+                var usersDir = Path.GetFullPath(Path.Combine(systemDrive, "Users"))
+                    .TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)
+                    + Path.DirectorySeparatorChar;
+                var candidate = Path.GetFullPath(Path.Combine(usersDir, bareUser, "AppData", "Roaming", "MarinRGB"));
+                if (candidate.StartsWith(usersDir, StringComparison.OrdinalIgnoreCase))
+                {
+                    TryDeleteDirectory(candidate);
+                }
             }
         }
     }
 
-    private static EventWaitHandle CreateShutdownEventHandle(string name)
+    internal static bool IsSafeUserProfileSegment(string? segment)
+    {
+        if (string.IsNullOrWhiteSpace(segment) ||
+            segment.Equals("SYSTEM", StringComparison.OrdinalIgnoreCase) ||
+            segment is "." or ".." ||
+            segment.Contains("..", StringComparison.Ordinal) ||
+            segment.Contains('/') ||
+            segment.Contains('\\') ||
+            segment.Contains(':'))
+        {
+            return false;
+        }
+
+        var invalid = Path.GetInvalidFileNameChars();
+        foreach (var ch in segment)
+        {
+            if (char.IsControl(ch) || Array.IndexOf(invalid, ch) >= 0)
+            {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private static EventWaitHandle CreateSessionEventHandle(string name, EventResetMode mode)
     {
         try
         {
             // Grant the current interactive user (including non-elevated tokens in the same session,
-            // such as an unelevated MSI CloseRunningApp action) Modify + Synchronize access so an
-            // elevated High Priority MarinRGB instance can always be shut down gracefully.
+            // such as an unelevated MSI CloseRunningApp action or second launch) Modify + Synchronize access so an
+            // elevated High Priority MarinRGB instance can always be signaled gracefully.
             var security = new EventWaitHandleSecurity();
             using var identity = WindowsIdentity.GetCurrent();
             if (identity.User is not null)
@@ -153,14 +224,14 @@ public static class AppLifecycleSignals
 
             return EventWaitHandleAcl.Create(
                 initialState: false,
-                mode: EventResetMode.ManualReset,
+                mode: mode,
                 name: name,
                 createdNew: out _,
                 eventSecurity: security);
         }
         catch
         {
-            return new EventWaitHandle(false, EventResetMode.ManualReset, name);
+            return new EventWaitHandle(false, mode, name);
         }
     }
 
@@ -170,6 +241,11 @@ public static class AppLifecycleSignals
         {
             if (Directory.Exists(path))
             {
+                var attr = File.GetAttributes(path);
+                if ((attr & FileAttributes.ReparsePoint) != 0)
+                {
+                    return;
+                }
                 Directory.Delete(path, recursive: true);
             }
         }

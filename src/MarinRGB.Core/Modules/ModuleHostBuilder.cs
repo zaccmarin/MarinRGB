@@ -86,15 +86,21 @@ public static class ModuleHostBuilder
 
     public static IAppModule InstantiateModule(ModuleManifest manifest, string manifestDir, string baseDir)
     {
-        var rootCandidate = Path.Combine(baseDir, manifest.AssemblyName + ".dll");
-        var localCandidate = Path.Combine(manifestDir, manifest.AssemblyName + ".dll");
+        if (!ManifestValidator.IsSafeAssemblyName(manifest.AssemblyName))
+        {
+            throw new InvalidOperationException($"Refusing to load module with unsafe assemblyName '{manifest.AssemblyName}'.");
+        }
+
+        var fileName = manifest.AssemblyName + ".dll";
+        var rootCandidate = ResolveContainedPath(baseDir, fileName);
+        var localCandidate = ResolveContainedPath(manifestDir, fileName);
 
         Assembly assembly;
-        if (File.Exists(rootCandidate))
+        if (rootCandidate is not null && File.Exists(rootCandidate))
         {
             assembly = Assembly.LoadFrom(rootCandidate);
         }
-        else if (File.Exists(localCandidate))
+        else if (localCandidate is not null && File.Exists(localCandidate))
         {
             assembly = Assembly.LoadFrom(localCandidate);
         }
@@ -114,6 +120,18 @@ public static class ModuleHostBuilder
         return module;
     }
 
+    private static string? ResolveContainedPath(string allowedRootDir, string fileName)
+    {
+        if (string.IsNullOrWhiteSpace(allowedRootDir)) return null;
+        var fullRoot = Path.GetFullPath(allowedRootDir)
+            .TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)
+            + Path.DirectorySeparatorChar;
+        var fullCandidate = Path.GetFullPath(Path.Combine(fullRoot, fileName));
+        return fullCandidate.StartsWith(fullRoot, StringComparison.OrdinalIgnoreCase)
+            ? fullCandidate
+            : null;
+    }
+
     private sealed class ModuleContextImpl(
         ModuleManifest manifest,
         IEngineEventBus eventBus,
@@ -123,7 +141,12 @@ public static class ModuleHostBuilder
         public ModuleManifest Manifest { get; } = manifest;
         public IEngineEventBus EventBus { get; } = eventBus;
         public IClock Clock { get; } = clock;
-        public bool IsFeatureFlagEnabled(string flagKey, bool defaultValue = true) =>
-            flags.IsFlagEnabled($"{Manifest.Id}:{flagKey}", defaultValue);
+        public bool IsFeatureFlagEnabled(string flagKey, bool defaultValue = true)
+        {
+            var effectiveDefault = Manifest.DefaultFeatureFlags.TryGetValue(flagKey, out var manifestDefault)
+                ? manifestDefault
+                : defaultValue;
+            return flags.IsFlagEnabled($"{Manifest.Id}:{flagKey}", effectiveDefault);
+        }
     }
 }

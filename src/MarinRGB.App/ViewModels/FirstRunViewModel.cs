@@ -33,7 +33,11 @@ public sealed partial class FirstRunViewModel : ObservableObject
     private readonly LightingViewModel _lighting;
     private readonly CoolingViewModel _cooling;
     private readonly DiagnosticsViewModel _diagnostics;
+    private readonly Func<AppProfile> _getCurrentProfile;
+    private readonly Action<AppProfile> _restoreProfile;
     private readonly Action _onCompleted;
+    private AppProfile? _profileSnapshot;
+    private bool _modifiedProfileInWizard;
 
     public ObservableCollection<SetupDeviceCheckItem> DetectedDevices { get; } = new();
 
@@ -51,21 +55,28 @@ public sealed partial class FirstRunViewModel : ObservableObject
     public bool IsStep3 => CurrentStep == 3;
     public bool CanGoBack => CurrentStep > 1;
     public bool CanGoNext => CurrentStep < 3;
+    public bool HasDetectedDevices => DetectedDevices.Count > 0;
 
     public FirstRunViewModel(
         LightingViewModel lighting,
         CoolingViewModel cooling,
         DiagnosticsViewModel diagnostics,
+        Func<AppProfile> getCurrentProfile,
+        Action<AppProfile> restoreProfile,
         Action onCompleted)
     {
         _lighting = lighting;
         _cooling = cooling;
         _diagnostics = diagnostics;
+        _getCurrentProfile = getCurrentProfile;
+        _restoreProfile = restoreProfile;
         _onCompleted = onCompleted;
     }
 
     public void Open()
     {
+        _profileSnapshot = _getCurrentProfile().Clone();
+        _modifiedProfileInWizard = false;
         CurrentStep = 1;
         HasAppliedRedTest = false;
         StepStatusText = string.Empty;
@@ -82,6 +93,7 @@ public sealed partial class FirstRunViewModel : ObservableObject
         }
 
         var rgbCount = DetectedDevices.Count;
+        OnPropertyChanged(nameof(HasDetectedDevices));
         var fanCount = _cooling.VisibleHeaders.Count;
         DetectionSummaryText = fanCount > 0
             ? $"MarinRGB detected {rgbCount} RGB device(s) and {fanCount} active fan header(s) on your system."
@@ -135,13 +147,15 @@ public sealed partial class FirstRunViewModel : ObservableObject
             _ => "#D93832"
         };
         ActiveTestColorHex = colorHex;
+        _modifiedProfileInWizard = true;
         _lighting.ApplyUniformColorAll(colorHex, brightnessPercent: 100);
         if (string.Equals(colorHex, "#D93832", StringComparison.OrdinalIgnoreCase))
         {
             HasAppliedRedTest = true;
-            foreach (var item in DetectedDevices) item.Verified = true;
         }
-        StepStatusText = $"Sent Static {colorHex} at 100% brightness to all {DetectedDevices.Count} detected device(s). Every device should now match.";
+        StepStatusText = DetectedDevices.Count == 0
+            ? "No RGB devices are currently detected. Connect a device and rescan in Step 1."
+            : $"Sent Static {colorHex} at 100% brightness to all {DetectedDevices.Count} detected device(s). Tick each device below once you confirm it matches.";
     }
 
     [RelayCommand]
@@ -154,6 +168,8 @@ public sealed partial class FirstRunViewModel : ObservableObject
     [RelayCommand]
     private void Finish()
     {
+        _profileSnapshot = null;
+        _modifiedProfileInWizard = false;
         IsVisible = false;
         _onCompleted();
     }
@@ -161,7 +177,15 @@ public sealed partial class FirstRunViewModel : ObservableObject
     [RelayCommand]
     private void Skip()
     {
+        var snapshot = _profileSnapshot;
+        var shouldRestore = _modifiedProfileInWizard && snapshot is not null;
+        _profileSnapshot = null;
+        _modifiedProfileInWizard = false;
         IsVisible = false;
+        if (shouldRestore)
+        {
+            _restoreProfile(snapshot!);
+        }
         _onCompleted();
     }
 }

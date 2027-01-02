@@ -5,6 +5,7 @@ using MarinRGB.Abstractions.Contracts;
 using MarinRGB.Abstractions.Models;
 using MarinRGB.App.Bootstrap;
 using MarinRGB.App.Converters;
+using MarinRGB.Core.Lighting;
 
 namespace MarinRGB.App.ViewModels;
 
@@ -34,6 +35,7 @@ public sealed partial class LightingViewModel : ObservableObject
     private readonly CompositionResult _comp;
     private readonly AppSettings _settings;
     private readonly Action _saveProfile;
+    private readonly SemaphoreSlim _moduleSettingGate = new(1, 1);
     private AppProfile _profile;
     private bool _loadingTarget;
     private bool _syncingPicker;
@@ -105,8 +107,7 @@ public sealed partial class LightingViewModel : ObservableObject
     [ObservableProperty] private bool _globalShowTempNote;
     [ObservableProperty] private bool _globalIsRainbow;
     [ObservableProperty] private bool _globalIsOff;
-    [ObservableProperty] private bool _showLightingGuide;
-    [ObservableProperty] private bool _canSaveTargetToHardware = true;
+    [ObservableProperty] private bool _canSaveTargetToHardware;
     [ObservableProperty] private string _saveTargetHint = "Stores static colour in onboard memory for startup.";
 
     [ObservableProperty] private int _targetFps = 25;
@@ -127,6 +128,10 @@ public sealed partial class LightingViewModel : ObservableObject
     public bool IsRgbEnabled => _profile.GlobalLighting.Mode != LightingMode.Off;
     public string TrayToggleRgbLabel => IsRgbEnabled ? "Turn RGB Off" : "Turn RGB On";
     public string StatusNotice => GlobalStatusNotice;
+    public bool CanSaveTargetNow => CanSaveTargetToHardware && !IsBusy;
+
+    partial void OnCanSaveTargetToHardwareChanged(bool value) => OnPropertyChanged(nameof(CanSaveTargetNow));
+    partial void OnIsBusyChanged(bool value) => OnPropertyChanged(nameof(CanSaveTargetNow));
 
     public bool IsEditingPrimarySlot => string.Equals(ActiveColorSlot, "Primary", StringComparison.OrdinalIgnoreCase);
     public bool IsEditingSecondarySlot => string.Equals(ActiveColorSlot, "Secondary", StringComparison.OrdinalIgnoreCase);
@@ -141,7 +146,6 @@ public sealed partial class LightingViewModel : ObservableObject
         _settings = settings;
         _saveProfile = saveProfile;
         _targetFps = settings.TargetFrameRateHz;
-        _showLightingGuide = !settings.DismissedLightingGuide;
 
         RebuildTargetOptions();
         LoadTargetIntoEditor();
@@ -166,12 +170,30 @@ public sealed partial class LightingViewModel : ObservableObject
         _saveProfile();
     }
 
-    [RelayCommand]
-    private void DismissLightingGuide()
+    private async Task ApplyModuleSettingAsync(
+        DeviceListItemViewModel vm,
+        ResilientDeviceProxy proxy,
+        IRgbDevice dev,
+        DeviceLightingConfig cfg,
+        string key,
+        string value)
     {
-        ShowLightingGuide = false;
-        _settings.DismissedLightingGuide = true;
-        _comp.ProfileStore.SaveSettings(_settings);
+        await _moduleSettingGate.WaitAsync();
+        try
+        {
+            await Task.Run(() => proxy.UpdateModuleSetting(key, value));
+            BuildZoneModels(vm, dev, cfg);
+            DeviceZonesRebuilt?.Invoke(vm);
+            _comp.LightingPipeline.ForceRefresh();
+        }
+        catch (Exception ex)
+        {
+            DeviceStatusChanged?.Invoke($"Could not update setting '{key}': {ex.Message}");
+        }
+        finally
+        {
+            _moduleSettingGate.Release();
+        }
     }
 
     [RelayCommand]
@@ -310,11 +332,8 @@ public sealed partial class LightingViewModel : ObservableObject
                     (k, v) =>
                     {
                         cfg.ModuleSettings[k] = v;
-                        _ = Task.Run(() => proxy.UpdateModuleSetting(k, v));
-                        BuildZoneModels(vm, dev, cfg);
-                        DeviceZonesRebuilt?.Invoke(vm);
-                        _comp.LightingPipeline.ForceRefresh();
                         _saveProfile();
+                        _ = ApplyModuleSettingAsync(vm, proxy, dev, cfg, k, v);
                     },
                     async actionKey =>
                     {
@@ -602,11 +621,12 @@ public sealed partial class LightingViewModel : ObservableObject
             return;
         }
 
-        var cfg = ResolveCurrentTargetConfigForRead();
-        var color = cfg.Mode == LightingMode.Off
+        var devCfg = _profile.Devices.TryGetValue(devId, out var existing) ? existing : null;
+        var eff = devCfg is null || devCfg.SyncWithGlobal ? _profile.GlobalLighting : devCfg;
+        var color = devCfg is { Enabled: false }
             ? RgbColor.Black
-            : (RgbColor.TryParseHex(cfg.PrimaryColorHex, out var c) ? c : RgbColor.Gold);
-        var brightness = cfg.Brightness;
+            : LightingPipeline.ResolveHardwareFallbackColor(eff, devItem.Proxy.Device.Zones);
+        var brightness = eff.Brightness;
         var proxy = devItem.Proxy;
 
         IsBusy = true;
@@ -657,7 +677,11 @@ public sealed partial class LightingViewModel : ObservableObject
         {
             dev.Enabled = true;
             dev.SyncWithGlobal = true;
-            dev.ZoneOverrides.Clear();
+            foreach (var zc in dev.ZoneOverrides.Values)
+            {
+                zc.Enabled = true;
+                zc.UseDeviceColor = true;
+            }
         }
 
         if (TargetOptions.Count > 0)
@@ -755,6 +779,11 @@ public sealed partial class LightingViewModel : ObservableObject
     partial void OnActiveColorRChanged(string value) => TryApplyRgbInputs();
     partial void OnActiveColorGChanged(string value) => TryApplyRgbInputs();
     partial void OnActiveColorBChanged(string value) => TryApplyRgbInputs();
+
+    public void NormalizeColorInputs()
+    {
+        SyncPickerFromActiveSlot();
+    }
 
     private void TryApplyRgbInputs()
     {
@@ -1007,10 +1036,12 @@ public sealed partial class LightingViewModel : ObservableObject
         {
             var romCount = AllDevices.Count(d => d.SupportsHardwareSave);
             TargetSummaryText = string.Empty;
-            CanSaveTargetToHardware = AllDevices.Count == 0 || romCount > 0;
+            CanSaveTargetToHardware = romCount > 0;
             SaveTargetHint = romCount > 0
                 ? $"Save static colour to onboard memory on {romCount} supported device(s)."
-                : "Save static colour to onboard memory on supported devices.";
+                : (AllDevices.Count == 0
+                    ? "Connect a device with onboard memory to save startup lighting."
+                    : "None of the detected devices support onboard memory.");
         }
         else if (SelectedTarget?.DeviceId is { } devId)
         {

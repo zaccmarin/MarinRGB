@@ -5,6 +5,9 @@
     <AssemblyName>MarinRGB.Module.LogitechHidPP</AssemblyName>
   </PropertyGroup>
   <ItemGroup>
+    <InternalsVisibleTo Include="MarinRGB.Modules.Tests" />
+  </ItemGroup>
+  <ItemGroup>
     <ProjectReference Include="..\..\MarinRGB.Abstractions\MarinRGB.Abstractions.csproj" />
     <None Update="module.json" CopyToOutputDirectory="Never" CopyToPublishDirectory="Never" />
   </ItemGroup>

@@ -41,6 +41,7 @@ public sealed class RadialGaugeControl : FrameworkElement
 
     public RadialGaugeControl()
     {
+        ClipToBounds = true;
         Loaded += (_, _) => CacheResources();
     }
 
@@ -91,9 +92,10 @@ public sealed class RadialGaugeControl : FrameworkElement
         dc.DrawEllipse(null, _trackPen, center, radius, radius);
 
         // Active arc
-        var pct = Math.Clamp(DutyPercent, 0, 100);
+        var pct = double.IsFinite(DutyPercent) ? Math.Clamp(DutyPercent, 0, 100) : 0.0;
+        var safeTemp = double.IsFinite(TempC) ? TempC : 0.0;
         var sweepAngle = (pct / 100.0) * 359.5;
-        var arcPen = TempC >= 78 ? _coralPen : (TempC >= 60 ? _goldPen : _cyanPen);
+        var arcPen = safeTemp >= 78 ? _coralPen : (safeTemp >= 60 ? _goldPen : _cyanPen);
 
         if (sweepAngle > 1)
         {
@@ -112,10 +114,11 @@ public sealed class RadialGaugeControl : FrameworkElement
             dc.DrawGeometry(null, arcPen, geom);
         }
 
-        // Center labels (Temp° / Duty%) scaled to fit inside the ring without clipping
-        var tempFontSize = Math.Clamp(size * 0.24, 9.5, 12.5);
-        var dutyFontSize = Math.Clamp(size * 0.19, 8.0, 9.5);
-        var tempText = TempC > 0 ? $"{TempC:0}°" : "--°";
+        // Center labels (Temp° / Duty%) scaled to fit inside the ring without clipping (including 3-digit temps)
+        var tempText = safeTemp > 0 ? $"{safeTemp:0}°" : "--°";
+        var scaleFactor = tempText.Length >= 4 ? 0.20 : 0.24;
+        var tempFontSize = Math.Clamp(size * scaleFactor, 8.5, 12.5);
+        var dutyFontSize = Math.Clamp(size * 0.18, 7.5, 9.5);
         var ftTemp = new FormattedText(tempText, CultureInfo.InvariantCulture, FlowDirection.LeftToRight, _typeface, tempFontSize, _textPrimary, dpi);
         var ftDuty = new FormattedText($"{pct:0}%", CultureInfo.InvariantCulture, FlowDirection.LeftToRight, _typeface, dutyFontSize, _textMuted, dpi);
         var totalH = ftTemp.Height + ftDuty.Height - 2;

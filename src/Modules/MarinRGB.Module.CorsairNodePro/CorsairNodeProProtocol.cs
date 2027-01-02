@@ -35,6 +35,7 @@ public static class CorsairNodeProProtocol
     public const byte CmdWriteLedTrigger = 0x33;
     public const byte CmdWriteLedClear = 0x34;
     public const byte CmdWriteLedGroupSet = 0x35;
+    public const byte CmdWriteLedSave = 0x36;
     public const byte CmdWriteLedReset = 0x37;
     public const byte CmdWriteLedPortType = 0x38;
 
@@ -136,6 +137,14 @@ public static class CorsairNodeProProtocol
         buf[16] = color.R;
         buf[17] = color.G;
         buf[18] = color.B;
+        return buf;
+    }
+
+    public static byte[] BuildSave(byte channel)
+    {
+        var buf = new byte[ReportLength];
+        buf[1] = CmdWriteLedSave;
+        buf[2] = channel;
         return buf;
     }
 

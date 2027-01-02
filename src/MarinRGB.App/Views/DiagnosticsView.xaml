@@ -7,6 +7,7 @@
     <Grid.RowDefinitions>
       <RowDefinition Height="Auto" />
       <RowDefinition Height="*" />
+      <RowDefinition Height="Auto" />
     </Grid.RowDefinitions>
 
     <!-- Compact Header Toolbar -->
@@ -19,12 +20,14 @@
         <TextBlock Grid.Column="0" Text="Diagnostics &amp; settings" Style="{StaticResource ViewTitleText}" />
         <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
           <Button Content="Setup wizard" Style="{StaticResource CompactButton}" Command="{Binding OpenSetupWizardCommand}" Margin="0,0,8,0" />
-          <Button Content="Re-check" Style="{StaticResource CompactButton}" Command="{Binding RefreshSystemChecksCommand}" />
+          <Button Content="Re-check" Style="{StaticResource CompactButton}"
+                  IsEnabled="{Binding IsBusy, Converter={StaticResource InverseBool}}"
+                  Command="{Binding RefreshSystemChecksCommand}" />
         </StackPanel>
       </Grid>
     </Border>
 
-    <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto">
+    <ScrollViewer x:Name="OuterScrollViewer" Grid.Row="1" VerticalScrollBarVisibility="Auto">
       <StackPanel Margin="{StaticResource PadPage}">
 
         <!-- SECTION 1: SYSTEM HEALTH -->
@@ -72,7 +75,7 @@
                             <Setter Property="Foreground" Value="{StaticResource TextSecondaryBrush}" />
                           </DataTrigger>
                           <DataTrigger Binding="{Binding IsPawnIoMissing}" Value="True">
-                            <Setter Property="Foreground" Value="{StaticResource StatusFaultBrush}" />
+                            <Setter Property="Foreground" Value="{StaticResource StatusFaultTextBrush}" />
                           </DataTrigger>
                         </Style.Triggers>
                       </Style>
@@ -113,13 +116,14 @@
                 <TextBlock Text="{Binding ServiceSummary}" Style="{StaticResource SecondaryText}" TextWrapping="Wrap" Margin="0,0,0,4" />
                 <TextBlock Text="{Binding HighPrioritySummary}" Style="{StaticResource MutedText}" TextWrapping="Wrap" />
               </StackPanel>
-              <StackPanel Grid.Row="2" Orientation="Horizontal">
+              <WrapPanel Grid.Row="2" Orientation="Horizontal">
                 <Button Content="{Binding HighPriorityButtonText}" Style="{StaticResource CompactButton}"
-                        Command="{Binding ToggleHighPriorityCommand}" Margin="0,0,8,0" />
+                        IsEnabled="{Binding IsBusy, Converter={StaticResource InverseBool}}"
+                        Command="{Binding ToggleHighPriorityCommand}" Margin="0,0,8,4" />
                 <Button Content="{Binding ServiceActionText}" Style="{StaticResource CompactButton}"
                         Command="{Binding ToggleBackgroundServiceCommand}"
-                        IsEnabled="{Binding IsServiceInstalled}" />
-              </StackPanel>
+                        IsEnabled="{Binding CanToggleBackgroundService}" Margin="0,0,0,4" />
+              </WrapPanel>
             </Grid>
           </Border>
 
@@ -177,6 +181,7 @@
               </Grid>
               <TextBlock Grid.Row="1" Text="{Binding ConflictsSummaryText}" Style="{StaticResource SecondaryText}" VerticalAlignment="Top" TextWrapping="Wrap" Margin="0,0,0,10" />
               <Button Grid.Row="2" Content="Stop conflicting apps" Style="{StaticResource WarnButton}"
+                      IsEnabled="{Binding IsBusy, Converter={StaticResource InverseBool}}"
                       Command="{Binding StopAllConflictsCommand}"
                       Visibility="{Binding HasRunningConflicts, Converter={StaticResource BoolToVis}}"
                       HorizontalAlignment="Left" />
@@ -210,18 +215,20 @@
           </Grid.ColumnDefinitions>
           <TextBlock Grid.Column="0" Text="Vendor RGB &amp; fan services" Style="{StaticResource SectionLabelText}" VerticalAlignment="Center" />
           <Button Grid.Column="1" Content="Stop all running" Style="{StaticResource WarnButton}"
+                  IsEnabled="{Binding IsBusy, Converter={StaticResource InverseBool}}"
                   Command="{Binding StopAllConflictsCommand}"
                   Visibility="{Binding HasRunningConflicts, Converter={StaticResource BoolToVis}}"
                   VerticalAlignment="Center" />
         </Grid>
 
         <Border Background="{StaticResource PanelBrush}" BorderBrush="{StaticResource BorderBrush}" BorderThickness="1"
-                CornerRadius="{StaticResource RadiusCard}" Margin="0,0,0,16">
+                CornerRadius="{StaticResource RadiusCard}" ClipToBounds="True" Margin="0,0,0,16">
           <StackPanel>
             <TextBlock Text="No conflicting vendor RGB or fan services installed."
                        Style="{StaticResource SecondaryText}" Padding="14,12"
                        Visibility="{Binding HasInstalledConflicts, Converter={StaticResource BoolToVis}, ConverterParameter=invert}" />
             <ItemsControl ItemsSource="{Binding Conflicts}"
+                          Margin="0,0,0,-1"
                           Visibility="{Binding HasInstalledConflicts, Converter={StaticResource BoolToVis}}">
               <ItemsControl.ItemTemplate>
                 <DataTemplate DataType="{x:Type vm:ConflictRowViewModel}">
@@ -251,6 +258,7 @@
                       </TextBlock>
                       <TextBlock Grid.Column="2" Text="{Binding Impact}" Style="{StaticResource SecondaryText}" TextWrapping="Wrap" Margin="0,0,12,0" />
                       <Button Grid.Column="3" Content="{Binding ActionLabel}" Style="{StaticResource CompactButton}"
+                              IsEnabled="{Binding IsBusy, Converter={StaticResource InverseBool}}"
                               Command="{Binding ToggleServiceCommand}" VerticalAlignment="Center" />
                     </Grid>
                   </Border>
@@ -270,7 +278,7 @@
 
         <!-- Collapsible Modules Table -->
         <Expander Style="{StaticResource FlatExpander}" Header="{Binding ModulesHeaderText}" IsExpanded="False" Margin="0,0,0,10">
-          <StackPanel>
+          <StackPanel ClipToBounds="True">
             <Border Background="{StaticResource InsetBrush}" BorderBrush="{StaticResource BorderBrush}" BorderThickness="{StaticResource HairlineBottom}" Padding="14,8">
               <Grid>
                 <Grid.ColumnDefinitions>
@@ -290,7 +298,7 @@
               </Grid>
             </Border>
 
-            <ItemsControl ItemsSource="{Binding Modules}">
+            <ItemsControl ItemsSource="{Binding Modules}" Margin="0,0,0,-1">
               <ItemsControl.ItemTemplate>
                 <DataTemplate DataType="{x:Type vm:ModuleRowViewModel}">
                   <Border BorderBrush="{StaticResource BorderBrush}" BorderThickness="{StaticResource HairlineBottom}" Padding="14,8">
@@ -320,7 +328,7 @@
                                 <Setter Property="Foreground" Value="{StaticResource StatusWarnBrush}" />
                               </DataTrigger>
                               <DataTrigger Binding="{Binding IsStateError}" Value="True">
-                                <Setter Property="Foreground" Value="{StaticResource StatusFaultBrush}" />
+                                <Setter Property="Foreground" Value="{StaticResource StatusFaultTextBrush}" />
                               </DataTrigger>
                             </Style.Triggers>
                           </Style>
@@ -344,33 +352,43 @@
         <!-- Collapsible Event & Protocol Log Drawer -->
         <Expander Style="{StaticResource FlatExpander}" Header="Event &amp; protocol log" IsExpanded="False">
           <StackPanel Margin="12,10">
-            <Button Content="Clear log" Style="{StaticResource CompactButton}" Command="{Binding ClearLogsCommand}"
-                    HorizontalAlignment="Right" Margin="0,0,0,8" />
-            <ListBox Style="{StaticResource VirtualLogListBox}"
+            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,0,0,8">
+              <Button Content="{Binding LogPauseButtonText}" Style="{StaticResource CompactButton}"
+                      Command="{Binding ToggleLogPauseCommand}" Margin="0,0,6,0" />
+              <Button Content="Copy all" Style="{StaticResource CompactButton}"
+                      Command="{Binding CopyAllLogsCommand}" Margin="0,0,6,0" />
+              <Button Content="Clear log" Style="{StaticResource CompactButton}"
+                      Command="{Binding ClearLogsCommand}" />
+            </StackPanel>
+            <ListBox x:Name="LogListBox"
+                     Style="{StaticResource VirtualLogListBox}"
                      ItemsSource="{Binding LogLines}"
                      Height="190"
+                     PreviewMouseWheel="OnLogListPreviewMouseWheel"
                      AutomationProperties.Name="Event and Protocol Log">
               <ListBox.ItemTemplate>
                 <DataTemplate>
-                  <TextBox Text="{Binding Mode=OneWay}"
-                           IsReadOnly="True"
-                           BorderThickness="0"
-                           Background="Transparent"
-                           Padding="0"
-                           FontFamily="{StaticResource MonoFont}"
-                           FontSize="11.5"
-                           Foreground="{StaticResource TextSecondaryBrush}"
-                           TextWrapping="Wrap" />
+                  <TextBlock Text="{Binding Mode=OneWay}"
+                             FontFamily="{StaticResource MonoFont}"
+                             FontSize="11.5"
+                             Foreground="{StaticResource TextSecondaryBrush}"
+                             TextWrapping="Wrap" />
                 </DataTemplate>
               </ListBox.ItemTemplate>
             </ListBox>
           </StackPanel>
         </Expander>
-
-        <TextBlock Text="{Binding StatusNotice}" Style="{StaticResource SecondaryText}"
-                   Visibility="{Binding StatusNotice, Converter={StaticResource NotEmptyToVis}}"
-                   Margin="0,12,0,0" />
       </StackPanel>
     </ScrollViewer>
+
+    <!-- Sticky Bottom Status Notice -->
+    <Border Grid.Row="2"
+            Background="{StaticResource PanelBrush}"
+            BorderBrush="{StaticResource BorderStrongBrush}"
+            BorderThickness="{StaticResource HairlineTop}"
+            Padding="18,8"
+            Visibility="{Binding StatusNotice, Converter={StaticResource NotEmptyToVis}}">
+      <TextBlock Text="{Binding StatusNotice}" Style="{StaticResource SecondaryText}" TextTrimming="CharacterEllipsis" />
+    </Border>
   </Grid>
 </UserControl>

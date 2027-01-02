@@ -39,6 +39,7 @@
         <Button Grid.Column="3" Content="Browse presets" Style="{StaticResource CompactButton}"
                 Command="{Binding OpenLibraryCommand}" VerticalAlignment="Center" Margin="0,0,8,0" />
         <Button Grid.Column="4" Content="Rescan" Style="{StaticResource CompactButton}"
+                IsEnabled="{Binding IsBusy, Converter={StaticResource InverseBool}}"
                 Command="{Binding RescanCommand}" VerticalAlignment="Center" />
       </Grid>
     </Border>
@@ -63,7 +64,7 @@
             </Grid.ColumnDefinitions>
 
             <ComboBox Grid.Column="0"
-                      Height="28"
+                      MinHeight="28"
                       ItemsSource="{Binding TargetOptions}"
                       SelectedItem="{Binding SelectedTarget, Mode=TwoWay}"
                       AutomationProperties.Name="Lighting Control Target"
@@ -151,7 +152,6 @@
                 <StackPanel>
                   <controls:EffectPreviewVisual Height="54" Mode="Static"
                                                 PrimaryHex="{Binding GlobalPrimaryHex}"
-                                                SecondaryHex="{Binding GlobalSecondaryHex}"
                                                 Margin="0,0,0,6" />
                   <TextBlock Text="Static" FontSize="13" FontWeight="SemiBold" />
                 </StackPanel>
@@ -163,7 +163,6 @@
                 <StackPanel>
                   <controls:EffectPreviewVisual Height="54" Mode="Breathing"
                                                 PrimaryHex="{Binding GlobalPrimaryHex}"
-                                                SecondaryHex="{Binding GlobalSecondaryHex}"
                                                 Margin="0,0,0,6" />
                   <TextBlock Text="Breathing" FontSize="13" FontWeight="SemiBold" />
                 </StackPanel>
@@ -174,8 +173,6 @@
                            IsChecked="{Binding GlobalMode, Converter={StaticResource EnumEquals}, ConverterParameter=Rainbow}">
                 <StackPanel>
                   <controls:EffectPreviewVisual Height="54" Mode="Rainbow"
-                                                PrimaryHex="{Binding GlobalPrimaryHex}"
-                                                SecondaryHex="{Binding GlobalSecondaryHex}"
                                                 Margin="0,0,0,6" />
                   <TextBlock Text="Rainbow" FontSize="13" FontWeight="SemiBold" />
                 </StackPanel>
@@ -198,8 +195,9 @@
                            IsChecked="{Binding GlobalMode, Converter={StaticResource EnumEquals}, ConverterParameter=TempReactive}">
                 <StackPanel>
                   <controls:EffectPreviewVisual Height="54" Mode="TempReactive"
-                                                PrimaryHex="{Binding GlobalPrimaryHex}"
-                                                SecondaryHex="{Binding GlobalSecondaryHex}"
+                                                CoolHex="{Binding GlobalCoolHex}"
+                                                WarmHex="{Binding GlobalWarmHex}"
+                                                HotHex="{Binding GlobalHotHex}"
                                                 Margin="0,0,0,6" />
                   <TextBlock Text="Temperature" FontSize="13" FontWeight="SemiBold" />
                 </StackPanel>
@@ -210,8 +208,6 @@
                            IsChecked="{Binding GlobalMode, Converter={StaticResource EnumEquals}, ConverterParameter=Off}">
                 <StackPanel>
                   <controls:EffectPreviewVisual Height="54" Mode="Off"
-                                                PrimaryHex="{Binding GlobalPrimaryHex}"
-                                                SecondaryHex="{Binding GlobalSecondaryHex}"
                                                 Margin="0,0,0,6" />
                   <TextBlock Text="Off" FontSize="13" FontWeight="SemiBold" />
                 </StackPanel>
@@ -383,14 +379,14 @@
                     <Grid.ColumnDefinitions>
                       <ColumnDefinition Width="Auto" />
                       <ColumnDefinition Width="Auto" />
-                      <ColumnDefinition Width="78" />
+                      <ColumnDefinition Width="82" />
                       <ColumnDefinition Width="*" />
                       <ColumnDefinition Width="Auto" />
-                      <ColumnDefinition Width="38" />
+                      <ColumnDefinition Width="42" />
                       <ColumnDefinition Width="Auto" />
-                      <ColumnDefinition Width="38" />
+                      <ColumnDefinition Width="42" />
                       <ColumnDefinition Width="Auto" />
-                      <ColumnDefinition Width="38" />
+                      <ColumnDefinition Width="42" />
                     </Grid.ColumnDefinitions>
 
                     <Border Grid.Column="0" Width="24" Height="24" Margin="0,0,6,0"
@@ -401,6 +397,7 @@
                     <TextBlock Grid.Column="1" Text="HEX" Style="{StaticResource MutedText}" FontWeight="SemiBold" Margin="0,0,4,0" />
                     <TextBox Grid.Column="2"
                              Text="{Binding ActivePickerHex, UpdateSourceTrigger=PropertyChanged}"
+                             LostFocus="OnColorInputLostFocus"
                              Style="{StaticResource MonoTextBox}"
                              Padding="5,4"
                              AutomationProperties.Name="Hex Colour Code" />
@@ -408,6 +405,7 @@
                     <TextBlock Grid.Column="4" Text="R" Style="{StaticResource MutedText}" FontWeight="SemiBold" Margin="6,0,3,0" />
                     <TextBox Grid.Column="5"
                              Text="{Binding ActiveColorR, UpdateSourceTrigger=PropertyChanged}"
+                             LostFocus="OnColorInputLostFocus"
                              Style="{StaticResource MonoTextBox}"
                              HorizontalContentAlignment="Center"
                              Padding="3,4"
@@ -417,6 +415,7 @@
                     <TextBlock Grid.Column="6" Text="G" Style="{StaticResource MutedText}" FontWeight="SemiBold" Margin="5,0,3,0" />
                     <TextBox Grid.Column="7"
                              Text="{Binding ActiveColorG, UpdateSourceTrigger=PropertyChanged}"
+                             LostFocus="OnColorInputLostFocus"
                              Style="{StaticResource MonoTextBox}"
                              HorizontalContentAlignment="Center"
                              Padding="3,4"
@@ -426,6 +425,7 @@
                     <TextBlock Grid.Column="8" Text="B" Style="{StaticResource MutedText}" FontWeight="SemiBold" Margin="5,0,3,0" />
                     <TextBox Grid.Column="9"
                              Text="{Binding ActiveColorB, UpdateSourceTrigger=PropertyChanged}"
+                             LostFocus="OnColorInputLostFocus"
                              Style="{StaticResource MonoTextBox}"
                              HorizontalContentAlignment="Center"
                              Padding="3,4"
@@ -457,11 +457,11 @@
                 <!-- Brightness Slider -->
                 <Grid Visibility="{Binding GlobalShowBrightness, Converter={StaticResource BoolToVis}}">
                   <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="78" />
+                    <ColumnDefinition Width="Auto" MinWidth="78" />
                     <ColumnDefinition Width="*" />
                     <ColumnDefinition Width="42" />
                   </Grid.ColumnDefinitions>
-                  <TextBlock Grid.Column="0" Text="Brightness" Style="{StaticResource SecondaryText}" FontWeight="SemiBold" />
+                  <TextBlock Grid.Column="0" Text="Brightness" Style="{StaticResource SecondaryText}" FontWeight="SemiBold" Margin="0,0,8,0" />
                   <Slider Grid.Column="1" Minimum="0" Maximum="100" TickFrequency="1" IsSnapToTickEnabled="True"
                           AutomationProperties.Name="Brightness"
                           Value="{Binding GlobalBrightness, Mode=TwoWay}" />
@@ -473,11 +473,11 @@
                 <!-- Animation Speed Slider (shown only for animated effects) -->
                 <Grid Visibility="{Binding GlobalShowSpeed, Converter={StaticResource BoolToVis}}" Margin="0,8,0,0">
                   <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="78" />
+                    <ColumnDefinition Width="Auto" MinWidth="78" />
                     <ColumnDefinition Width="*" />
-                    <ColumnDefinition Width="92" />
+                    <ColumnDefinition Width="96" />
                   </Grid.ColumnDefinitions>
-                  <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
+                  <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,8,0">
                     <TextBlock Text="Speed" Style="{StaticResource SecondaryText}" FontWeight="SemiBold" Margin="0,0,4,0" />
                     <controls:HelpHint Title="Animation speed"
                                        Summary="Cycle rate for animated effects like Breathing, Rainbow, or Gradient."
@@ -519,15 +519,16 @@
                    Margin="0,0,16,0" />
 
         <Button Grid.Column="1"
-                Content="Apply to PC"
+                Content="Re-apply"
                 Style="{StaticResource AccentButton}"
                 Command="{Binding ApplyGlobalCommand}"
+                ToolTip="Immediately resend the current lighting state to all devices"
                 Margin="0,0,8,0" />
 
         <Button Grid.Column="2"
                 Content="Save to Device"
                 Style="{StaticResource RomWriteButton}"
-                IsEnabled="{Binding CanSaveTargetToHardware}"
+                IsEnabled="{Binding CanSaveTargetNow}"
                 Command="{Binding SaveTargetToHardwareCommand}"
                 ToolTip="{Binding SaveTargetHint}" />
       </Grid>

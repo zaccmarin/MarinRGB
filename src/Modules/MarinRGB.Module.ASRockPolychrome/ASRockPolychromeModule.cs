@@ -1,3 +1,4 @@
+using System.Text.RegularExpressions;
 using MarinRGB.Abstractions.Contracts;
 using MarinRGB.Abstractions.Manifests;
 using MarinRGB.Abstractions.Models;
@@ -27,23 +28,30 @@ public sealed class ASRockPolychromePlugin(IHidDeviceEnumerator enumerator, Modu
         var all = enumerator.EnumerateAll();
         var grouped = all
             .Where(d => d.VendorId == ASRockPolychromeProtocol.VendorId && ASRockPolychromeProtocol.TryGetProduct(d.ProductId, out _))
-            .GroupBy(d => d.ProductId);
+            .GroupBy(d => (d.ProductId, Key: GetPhysicalDeviceKey(d)));
 
         var devices = new List<IRgbDevice>();
+        var pidCounts = new Dictionary<int, int>();
         foreach (var group in grouped)
         {
             var chosen = group
-                .OrderByDescending(d => d.MaxOutputReportLength >= ASRockPolychromeProtocol.ReportLength)
-                .FirstOrDefault(d => d.MaxOutputReportLength >= ASRockPolychromeProtocol.ReportLength)
-                ?? group.FirstOrDefault();
+                .FirstOrDefault(d => d.MaxOutputReportLength >= ASRockPolychromeProtocol.ReportLength);
 
-            if (chosen is not null && ASRockPolychromeProtocol.TryGetProduct(group.Key, out var spec))
+            if (chosen is not null && ASRockPolychromeProtocol.TryGetProduct(group.Key.ProductId, out var spec))
             {
-                devices.Add(new ASRockPolychromeDevice(enumerator, chosen, manifest, spec));
+                var idx = pidCounts.GetValueOrDefault(group.Key.ProductId, 0);
+                pidCounts[group.Key.ProductId] = idx + 1;
+                devices.Add(new ASRockPolychromeDevice(enumerator, chosen, manifest, spec, idx));
             }
         }
 
         return devices;
+    }
+
+    private static string GetPhysicalDeviceKey(IHidDeviceDescriptor d)
+    {
+        var normalized = Regex.Replace(d.DevicePath ?? string.Empty, @"&mi_[0-9a-f]{2}.*$", string.Empty, RegexOptions.IgnoreCase);
+        return Regex.Replace(normalized, @"&col[0-9a-f]{2}.*$", string.Empty, RegexOptions.IgnoreCase);
     }
 }
 
@@ -52,18 +60,20 @@ public sealed class ASRockPolychromeDevice : HidRgbDeviceBase
     private readonly ASRockProductSpec _spec;
     private readonly string _deviceId;
     private readonly string _displayName;
-    private byte[] _activeZoneIndices = [0, 1, 2, 3, 4, 5];
-    private byte _rgSwapMask;
+    private volatile byte[] _activeZoneIndices = [0, 1, 2, 3, 4, 5];
+    private volatile byte _rgSwapMask;
 
     public ASRockPolychromeDevice(
         IHidDeviceEnumerator enumerator,
         IHidDeviceDescriptor descriptor,
         ModuleManifest manifest,
-        ASRockProductSpec spec)
+        ASRockProductSpec spec,
+        int instanceIndex = 0)
         : base(enumerator, descriptor, manifest)
     {
         _spec = spec;
-        _deviceId = $"asrock-polychrome-26ce-{descriptor.ProductId:x4}";
+        var suffix = instanceIndex > 0 ? $"-{instanceIndex + 1}" : string.Empty;
+        _deviceId = $"asrock-polychrome-26ce-{descriptor.ProductId:x4}{suffix}";
         _displayName = ResolveDisplayName(spec);
         if (!spec.IsMotherboard)
         {
@@ -113,8 +123,9 @@ public sealed class ASRockPolychromeDevice : HidRgbDeviceBase
 
     protected override IReadOnlyList<RgbZoneInfo> BuildZones()
     {
-        var list = new List<RgbZoneInfo>(_activeZoneIndices.Length);
-        foreach (var z in _activeZoneIndices)
+        var active = _activeZoneIndices;
+        var list = new List<RgbZoneInfo>(active.Length);
+        foreach (var z in active)
         {
             var label = z < ASRockPolychromeProtocol.ZoneNames.Length
                 ? ASRockPolychromeProtocol.ZoneNames[z]
@@ -136,14 +147,16 @@ public sealed class ASRockPolychromeDevice : HidRgbDeviceBase
         var stream = RequireStream();
         if (frame.IsEmpty) return;
 
+        var active = _activeZoneIndices;
+        var swapMask = _rgSwapMask;
         Span<byte> pkt = stackalloc byte[ASRockPolychromeProtocol.ReportLength];
         Span<byte> drain = stackalloc byte[ASRockPolychromeProtocol.ReportLength];
 
-        for (var i = 0; i < _activeZoneIndices.Length; i++)
+        for (var i = 0; i < active.Length; i++)
         {
-            var zoneId = _activeZoneIndices[i];
+            var zoneId = active[i];
             var color = frame.Colors[Math.Min(i, frame.Colors.Length - 1)];
-            var rgSwap = ((_rgSwapMask >> zoneId) & 1) != 0;
+            var rgSwap = ((swapMask >> zoneId) & 1) != 0;
             ASRockPolychromeProtocol.WriteZonePacket(pkt, zoneId, color, rgSwap);
             stream.Write(pkt);
             try { stream.Read(drain, TimeSpan.FromMilliseconds(50)); } catch { }
@@ -152,26 +165,29 @@ public sealed class ASRockPolychromeDevice : HidRgbDeviceBase
 
     public override bool TrySaveHardwareFallback(RgbColor staticColor, double brightness, out string statusMessage)
     {
-        if (Stream is null)
+        var stream = Stream;
+        if (stream is null)
         {
             statusMessage = "ASRock Polychrome controller is not connected.";
             return false;
         }
 
+        var active = _activeZoneIndices;
+        var swapMask = _rgSwapMask;
         var scaled = staticColor.Scale(brightness);
         Span<byte> pkt = stackalloc byte[ASRockPolychromeProtocol.ReportLength];
         Span<byte> drain = stackalloc byte[ASRockPolychromeProtocol.ReportLength];
 
-        foreach (var zoneId in _activeZoneIndices)
+        foreach (var zoneId in active)
         {
-            var rgSwap = ((_rgSwapMask >> zoneId) & 1) != 0;
+            var rgSwap = ((swapMask >> zoneId) & 1) != 0;
             ASRockPolychromeProtocol.WriteZonePacket(pkt, zoneId, scaled, rgSwap);
-            Stream.Write(pkt);
-            try { Stream.Read(drain, TimeSpan.FromMilliseconds(50)); } catch { }
+            stream.Write(pkt);
+            try { stream.Read(drain, TimeSpan.FromMilliseconds(50)); } catch { }
         }
 
-        Stream.Write(ASRockPolychromeProtocol.BuildCommitPacket());
-        try { Stream.Read(drain, TimeSpan.FromMilliseconds(100)); } catch { }
+        stream.Write(ASRockPolychromeProtocol.BuildCommitPacket());
+        try { stream.Read(drain, TimeSpan.FromMilliseconds(100)); } catch { }
 
         statusMessage = $"Committed {scaled.ToHex()} static fallback to {_displayName}.";
         return true;
@@ -184,9 +200,7 @@ public sealed class ASRockPolychromeDevice : HidRgbDeviceBase
             Span<byte> resp = stackalloc byte[ASRockPolychromeProtocol.ReportLength];
 
             // Read per-zone LED availability table (0x1E = zone not present on board).
-            stream.Write(ASRockPolychromeProtocol.BuildReadHeaderPacket(ASRockPolychromeProtocol.ConfigLedCount));
-            var read = stream.Read(resp, TimeSpan.FromMilliseconds(200));
-            if (read >= 12)
+            if (TryReadConfigPacket(stream, ASRockPolychromeProtocol.ConfigLedCount, resp, 12))
             {
                 var present = new List<byte>(ASRockPolychromeProtocol.MaxZones);
                 for (byte z = 0; z < ASRockPolychromeProtocol.MaxZones; z++)
@@ -206,13 +220,28 @@ public sealed class ASRockPolychromeDevice : HidRgbDeviceBase
             }
 
             // Read per-zone R/G swap bitmask.
-            stream.Write(ASRockPolychromeProtocol.BuildReadHeaderPacket(ASRockPolychromeProtocol.ConfigRgSwap));
-            read = stream.Read(resp, TimeSpan.FromMilliseconds(200));
-            if (read >= 5)
+            if (TryReadConfigPacket(stream, ASRockPolychromeProtocol.ConfigRgSwap, resp, 5))
             {
                 _rgSwapMask = resp[4];
             }
         }
         catch { }
+    }
+
+    private static bool TryReadConfigPacket(IHidDeviceStream stream, byte configId, Span<byte> resp, int minLength)
+    {
+        stream.Write(ASRockPolychromeProtocol.BuildReadHeaderPacket(configId));
+        for (var attempt = 0; attempt < 3; attempt++)
+        {
+            var read = stream.Read(resp, TimeSpan.FromMilliseconds(200));
+            if (read <= 0) return false;
+            if (read >= minLength &&
+                resp[1] == ASRockPolychromeProtocol.CmdReadHeader &&
+                resp[3] == configId)
+            {
+                return true;
+            }
+        }
+        return false;
     }
 }

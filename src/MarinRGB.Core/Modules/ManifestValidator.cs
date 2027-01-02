@@ -63,7 +63,8 @@ public sealed class ManifestValidator
                 ManifestPath: manifestPath);
         }
 
-        if (manifest is null || string.IsNullOrWhiteSpace(manifest.Id) || string.IsNullOrWhiteSpace(manifest.EntryType))
+        if (manifest is null || string.IsNullOrWhiteSpace(manifest.Id) || string.IsNullOrWhiteSpace(manifest.EntryType) ||
+            !IsSafeAssemblyName(manifest.AssemblyName))
         {
             return new ModuleLoadRecord(
                 ModuleId: manifest?.Id ?? "unknown",
@@ -72,7 +73,7 @@ public sealed class ManifestValidator
                 Category: manifest?.Category ?? ModuleCategory.RgbDevice,
                 LifecycleMode: manifest?.LifecycleMode ?? ModuleLifecycleMode.RuntimeToggleable,
                 Status: ModuleLoadStatus.Failed,
-                Reason: "Manifest missing required fields (id / entryType).",
+                Reason: "Manifest missing required fields or has an invalid assemblyName (id / entryType / assemblyName).",
                 ManifestPath: manifestPath);
         }
 
@@ -81,6 +82,16 @@ public sealed class ManifestValidator
 
     public ModuleLoadRecord ValidateManifest(ModuleManifest manifest, string manifestPath, FeatureFlagsConfig featureFlags)
     {
+        if (string.IsNullOrWhiteSpace(manifest.Id) || string.IsNullOrWhiteSpace(manifest.EntryType) ||
+            !IsSafeAssemblyName(manifest.AssemblyName))
+        {
+            return new ModuleLoadRecord(
+                manifest.Id, manifest.Name, manifest.Version, manifest.Category, manifest.LifecycleMode,
+                ModuleLoadStatus.Failed,
+                $"Invalid manifest assemblyName '{manifest.AssemblyName}' or missing id/entryType.",
+                manifestPath, manifest);
+        }
+
         if (!Version.TryParse(manifest.MinAbstractionsVersion, out var minVersion))
         {
             return new ModuleLoadRecord(
@@ -90,7 +101,9 @@ public sealed class ManifestValidator
                 manifestPath, manifest);
         }
 
-        if (minVersion.Major != CurrentAbstractionsVersion.Major || minVersion > CurrentAbstractionsVersion)
+        var normMin = NormalizeVersion(minVersion);
+        var normCurrent = NormalizeVersion(CurrentAbstractionsVersion);
+        if (normMin.Major != normCurrent.Major || normMin > normCurrent)
         {
             return new ModuleLoadRecord(
                 manifest.Id, manifest.Name, manifest.Version, manifest.Category, manifest.LifecycleMode,
@@ -114,4 +127,36 @@ public sealed class ManifestValidator
             "ABI verified",
             manifestPath, manifest, RuntimeEnabled: true);
     }
+
+    public static bool IsSafeAssemblyName(string? assemblyName)
+    {
+        if (string.IsNullOrWhiteSpace(assemblyName))
+        {
+            return false;
+        }
+
+        if (assemblyName.Contains("..", StringComparison.Ordinal) ||
+            assemblyName.Contains('/') ||
+            assemblyName.Contains('\\') ||
+            assemblyName.Contains(':') ||
+            assemblyName.EndsWith('.') ||
+            Path.IsPathRooted(assemblyName))
+        {
+            return false;
+        }
+
+        var invalidChars = Path.GetInvalidFileNameChars();
+        foreach (var ch in assemblyName)
+        {
+            if (char.IsControl(ch) || Array.IndexOf(invalidChars, ch) >= 0)
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    private static Version NormalizeVersion(Version v) =>
+        new(Math.Max(0, v.Major), Math.Max(0, v.Minor), Math.Max(0, v.Build), Math.Max(0, v.Revision));
 }

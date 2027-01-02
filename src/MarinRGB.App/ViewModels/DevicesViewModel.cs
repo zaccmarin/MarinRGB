@@ -4,6 +4,7 @@ using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using MarinRGB.Abstractions.Models;
 using MarinRGB.App.Bootstrap;
+using MarinRGB.Core.Lighting;
 
 namespace MarinRGB.App.ViewModels;
 
@@ -67,6 +68,19 @@ public sealed partial class DevicesViewModel : ObservableObject
     public bool HasSelectedDevice => SelectedDevice is not null;
     public bool HasSelectedZone => SelectedZone is not null;
     public bool HasModuleControls => SelectedModuleControls.Count > 0;
+    public string SelectedDeviceId => SelectedDevice?.DeviceId ?? string.Empty;
+    public string SelectedDeviceHardwareName => SelectedDevice?.HardwareName ?? string.Empty;
+    public bool CanSaveSelectedDeviceToHardware => DeviceSupportsHardwareSave && !IsSavingRom;
+
+    partial void OnSelectedDeviceChanged(DeviceListItemViewModel? value)
+    {
+        OnPropertyChanged(nameof(HasSelectedDevice));
+        OnPropertyChanged(nameof(SelectedDeviceId));
+        OnPropertyChanged(nameof(SelectedDeviceHardwareName));
+    }
+
+    partial void OnDeviceSupportsHardwareSaveChanged(bool value) => OnPropertyChanged(nameof(CanSaveSelectedDeviceToHardware));
+    partial void OnIsSavingRomChanged(bool value) => OnPropertyChanged(nameof(CanSaveSelectedDeviceToHardware));
 
     public DevicesViewModel(CompositionResult comp, LightingViewModel lighting, Action saveProfile)
     {
@@ -218,24 +232,24 @@ public sealed partial class DevicesViewModel : ObservableObject
         var profile = _lighting.ActiveProfile;
         var cfg = SelectedDeviceConfig();
         var eff = cfg.SyncWithGlobal ? profile.GlobalLighting : cfg;
-        var hexToSave = eff.PrimaryColorHex;
-        if (!cfg.SyncWithGlobal)
+        RgbColor color;
+        if (!cfg.Enabled || eff.Mode == LightingMode.Off)
         {
-            if (SelectedZone is not null &&
-                cfg.ZoneOverrides.TryGetValue(SelectedZone.ZoneId, out var selZ) &&
-                !selZ.UseDeviceColor)
-            {
-                hexToSave = selZ.ColorHex;
-            }
-            else if (selected.Zones.Count > 0 &&
-                     cfg.ZoneOverrides.TryGetValue(selected.Zones[0].ZoneId, out var firstZ) &&
-                     !firstZ.UseDeviceColor)
-            {
-                hexToSave = firstZ.ColorHex;
-            }
+            color = RgbColor.Black;
+        }
+        else if (!cfg.SyncWithGlobal &&
+                 SelectedZone is not null &&
+                 cfg.ZoneOverrides.TryGetValue(SelectedZone.ZoneId, out var selZ) &&
+                 selZ.Enabled && !selZ.UseDeviceColor &&
+                 RgbColor.TryParseHex(selZ.ColorHex, out var zoneColor))
+        {
+            color = zoneColor;
+        }
+        else
+        {
+            color = LightingPipeline.ResolveHardwareFallbackColor(eff, selected.Proxy.Device.Zones);
         }
 
-        var color = RgbColor.TryParseHex(hexToSave, out var c) ? c : RgbColor.Gold;
         var brightness = eff.Brightness;
         var proxy = selected.Proxy;
 

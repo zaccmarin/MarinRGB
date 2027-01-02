@@ -5,12 +5,28 @@ namespace MarinRGB.Core.Cooling;
 
 public sealed class DefaultFanSafetyPolicy : IFanSafetyPolicy
 {
+    public const double PumpHardFloorPercent = 40.0;
+    public const double CpuHardFloorPercent = 20.0;
+    public const double PumpFailSafeDutyPercent = 80.0;
+    public const double StandardFailSafeDutyPercent = 65.0;
+
     public double ClampDuty(string controlId, FanCurveConfig config, double requestedDutyPercent)
     {
-        var floor = Math.Clamp(config.MinSafetyFloorPercent, 0.0, 100.0);
+        var rawFloor = double.IsFinite(config.MinSafetyFloorPercent) ? config.MinSafetyFloorPercent : 20.0;
+        var floor = Math.Clamp(rawFloor, 0.0, 100.0);
+
         if (IsPumpHeader(config.HardwareName) || IsPumpHeader(config.Alias))
         {
-            floor = Math.Max(floor, 40.0);
+            floor = Math.Max(floor, PumpHardFloorPercent);
+        }
+        else if (IsCpuHeader(config.HardwareName) || IsCpuHeader(config.Alias))
+        {
+            floor = Math.Max(floor, CpuHardFloorPercent);
+        }
+
+        if (!double.IsFinite(requestedDutyPercent))
+        {
+            return Math.Clamp(GetFailSafeDuty(config), floor, 100.0);
         }
 
         return Math.Clamp(requestedDutyPercent, floor, 100.0);
@@ -18,13 +34,22 @@ public sealed class DefaultFanSafetyPolicy : IFanSafetyPolicy
 
     public double GetFailSafeDuty(FanCurveConfig config)
     {
-        return IsPumpHeader(config.HardwareName) || IsPumpHeader(config.Alias) ? 80.0 : 65.0;
+        return IsPumpHeader(config.HardwareName) || IsPumpHeader(config.Alias)
+            ? PumpFailSafeDutyPercent
+            : StandardFailSafeDutyPercent;
     }
 
     public static bool IsPumpHeader(string? name) =>
         !string.IsNullOrEmpty(name) &&
         (name.Contains("pump", StringComparison.OrdinalIgnoreCase) ||
+         name.Contains("water", StringComparison.OrdinalIgnoreCase) ||
+         name.Contains("w_pump", StringComparison.OrdinalIgnoreCase) ||
          name.Contains("aio", StringComparison.OrdinalIgnoreCase));
+
+    public static bool IsCpuHeader(string? name) =>
+        !string.IsNullOrEmpty(name) &&
+        name.Contains("cpu", StringComparison.OrdinalIgnoreCase) &&
+        !IsPumpHeader(name);
 }
 
 /// <summary>
@@ -43,50 +68,80 @@ public sealed class FanCurveEvaluator
         _safetyPolicy = safetyPolicy ?? new DefaultFanSafetyPolicy();
     }
 
+    private static double SafeDuty(double duty) =>
+        double.IsFinite(duty) ? Math.Clamp(duty, 0.0, 100.0) : 50.0;
+
     public static double InterpolateCurve(IReadOnlyList<CurvePoint> points, double tempC)
     {
+        if (!double.IsFinite(tempC))
+        {
+            return 65.0;
+        }
+
         var count = points.Count;
         if (count == 0)
         {
             return 50.0;
         }
 
-        // Fast-path zero-allocation check when curve points are already sorted (normal case).
-        var isSorted = true;
-        for (var i = 1; i < count; i++)
+        // Fast-path zero-allocation check when curve points are finite and already sorted (normal case).
+        var isSortedAndFinite = double.IsFinite(points[0].TempC) && double.IsFinite(points[0].DutyPercent);
+        if (isSortedAndFinite)
         {
-            if (points[i].TempC < points[i - 1].TempC)
+            for (var i = 1; i < count; i++)
             {
-                isSorted = false;
-                break;
+                if (!double.IsFinite(points[i].TempC) || !double.IsFinite(points[i].DutyPercent) ||
+                    points[i].TempC < points[i - 1].TempC)
+                {
+                    isSortedAndFinite = false;
+                    break;
+                }
             }
         }
 
-        var ordered = isSorted ? points : points.OrderBy(p => p.TempC).ToList();
+        IReadOnlyList<CurvePoint> ordered;
+        if (isSortedAndFinite)
+        {
+            ordered = points;
+        }
+        else
+        {
+            var filtered = points
+                .Where(p => double.IsFinite(p.TempC) && double.IsFinite(p.DutyPercent))
+                .OrderBy(p => p.TempC)
+                .ToList();
+            if (filtered.Count == 0)
+            {
+                return 50.0;
+            }
+            ordered = filtered;
+        }
+
+        var n = ordered.Count;
         if (tempC <= ordered[0].TempC)
         {
-            return Math.Clamp(ordered[0].DutyPercent, 0.0, 100.0);
+            return SafeDuty(ordered[0].DutyPercent);
         }
 
-        if (tempC >= ordered[count - 1].TempC)
+        if (tempC >= ordered[n - 1].TempC)
         {
-            return Math.Clamp(ordered[count - 1].DutyPercent, 0.0, 100.0);
+            return SafeDuty(ordered[n - 1].DutyPercent);
         }
 
-        for (var i = 0; i < count - 1; i++)
+        for (var i = 0; i < n - 1; i++)
         {
             var p0 = ordered[i];
             var p1 = ordered[i + 1];
             if (tempC >= p0.TempC && tempC <= p1.TempC)
             {
                 var span = p1.TempC - p0.TempC;
-                if (span <= 1e-6) return Math.Clamp(p1.DutyPercent, 0.0, 100.0);
+                if (span <= 1e-6) return SafeDuty(p1.DutyPercent);
                 var t = (tempC - p0.TempC) / span;
-                return Math.Clamp(p0.DutyPercent + (p1.DutyPercent - p0.DutyPercent) * t, 0.0, 100.0);
+                return SafeDuty(p0.DutyPercent + (p1.DutyPercent - p0.DutyPercent) * t);
             }
         }
 
-        return Math.Clamp(ordered[count - 1].DutyPercent, 0.0, 100.0);
+        return SafeDuty(ordered[n - 1].DutyPercent);
     }
 
     public double EvaluateNextDuty(FanCurveConfig config, double? currentTempC, double deltaSeconds)
@@ -95,19 +150,27 @@ public sealed class FanCurveEvaluator
         {
             if (config.Mode == FanControlMode.Fixed)
             {
+                _latchedTempC.Remove(config.ControlId);
                 var fixedTarget = _safetyPolicy.ClampDuty(config.ControlId, config, config.FixedDutyPercent);
                 _lastDutyPercent[config.ControlId] = fixedTarget;
                 return fixedTarget;
             }
 
-            if (!currentTempC.HasValue || double.IsNaN(currentTempC.Value))
+            if (!currentTempC.HasValue || !double.IsFinite(currentTempC.Value))
             {
                 var failSafe = _safetyPolicy.ClampDuty(config.ControlId, config, _safetyPolicy.GetFailSafeDuty(config));
+                // Never drop cooling below current fan demand if a sensor drops out under heavy thermal load.
+                if (_lastDutyPercent.TryGetValue(config.ControlId, out var currentDuty) && double.IsFinite(currentDuty))
+                {
+                    failSafe = Math.Max(failSafe, currentDuty);
+                }
+                failSafe = _safetyPolicy.ClampDuty(config.ControlId, config, failSafe);
                 _lastDutyPercent[config.ControlId] = failSafe;
                 return failSafe;
             }
 
             var rawTemp = currentTempC.Value;
+            var hysteresis = double.IsFinite(config.HysteresisC) ? Math.Max(0.0, config.HysteresisC) : 2.0;
             double effectiveTemp;
 
             if (!_latchedTempC.TryGetValue(config.ControlId, out var latched))
@@ -119,7 +182,7 @@ public sealed class FanCurveEvaluator
                 // React immediately to rising temperatures.
                 effectiveTemp = rawTemp;
             }
-            else if ((latched - rawTemp) >= Math.Max(0.0, config.HysteresisC))
+            else if ((latched - rawTemp) >= hysteresis)
             {
                 effectiveTemp = rawTemp;
             }
@@ -134,22 +197,24 @@ public sealed class FanCurveEvaluator
             var rawTarget = InterpolateCurve(config.Points, effectiveTemp);
             var clampedTarget = _safetyPolicy.ClampDuty(config.ControlId, config, rawTarget);
 
-            if (!_lastDutyPercent.TryGetValue(config.ControlId, out var prevDuty))
+            if (!_lastDutyPercent.TryGetValue(config.ControlId, out var prevDuty) || !double.IsFinite(prevDuty))
             {
                 _lastDutyPercent[config.ControlId] = clampedTarget;
                 return clampedTarget;
             }
 
-            var dt = Math.Max(0.0, deltaSeconds);
+            var dt = double.IsFinite(deltaSeconds) ? Math.Max(0.0, deltaSeconds) : 0.0;
+            var stepUp = double.IsFinite(config.StepUpPercentPerSec) ? Math.Max(0.1, config.StepUpPercentPerSec) : 8.0;
+            var stepDown = double.IsFinite(config.StepDownPercentPerSec) ? Math.Max(0.1, config.StepDownPercentPerSec) : 4.0;
             double nextDuty;
             if (clampedTarget > prevDuty)
             {
-                var maxRise = Math.Max(0.1, config.StepUpPercentPerSec) * dt;
+                var maxRise = stepUp * dt;
                 nextDuty = Math.Min(clampedTarget, prevDuty + maxRise);
             }
             else
             {
-                var maxDrop = Math.Max(0.1, config.StepDownPercentPerSec) * dt;
+                var maxDrop = stepDown * dt;
                 nextDuty = Math.Max(clampedTarget, prevDuty - maxDrop);
             }
 

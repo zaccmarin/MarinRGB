@@ -26,7 +26,10 @@ namespace MarinRGB.Service;
 /// </summary>
 public sealed class MarinRGBWorker(ILogger<MarinRGBWorker> logger) : BackgroundService
 {
+    private const int MaxPipeLineLength = 128;
+
     private ServiceProvider? _provider;
+    private BusLockProvider? _busLocks;
     private LightingPipeline? _lighting;
     private CoolingEngine? _cooling;
     private IDisposable? _telemetrySubscription;
@@ -34,38 +37,66 @@ public sealed class MarinRGBWorker(ILogger<MarinRGBWorker> logger) : BackgroundS
     private ProfileStore _store = ProfileStore.CreateSharedServiceStore();
     private FeatureFlagStore? _flags;
     private readonly object _gate = new();
+    private readonly SemaphoreSlim _lifecycleGate = new(1, 1);
     private bool _paused;
+    private volatile bool _stopping;
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
+        // Yield immediately so Windows SCM receives SERVICE_RUNNING before hardware discovery runs,
+        // preventing SCM Error 1053 timeouts and MSI installation rollbacks on slow cold boots.
+        await Task.Yield();
+
         logger.LogInformation("MarinRGB Hardware Service starting...");
-        InitializeEngine();
-        ApplySharedProfileAndDiscover();
+        await Task.Run(() =>
+        {
+            if (stoppingToken.IsCancellationRequested || _stopping) return;
+            InitializeEngine();
+            ApplySharedProfileAndDiscover();
+            lock (_gate)
+            {
+                if (_stopping || stoppingToken.IsCancellationRequested) return;
+                _lighting?.Start();
+                _cooling?.Start();
+            }
+        }, stoppingToken).ConfigureAwait(false);
 
-        _lighting?.Start();
-        _cooling?.Start();
-
-        await RunPipeServerAsync(stoppingToken);
+        await RunPipeServerAsync(stoppingToken).ConfigureAwait(false);
     }
 
-    public override Task StopAsync(CancellationToken cancellationToken)
+    public override async Task StopAsync(CancellationToken cancellationToken)
     {
         logger.LogInformation("MarinRGB Hardware Service stopping; restoring fans to BIOS Auto...");
+        _stopping = true;
+
+        // First signal ExecuteAsync to stop accepting new pipe requests.
+        await base.StopAsync(cancellationToken).ConfigureAwait(false);
+
+        await _lifecycleGate.WaitAsync(cancellationToken).ConfigureAwait(false);
         CoolingEngine? cooling;
         LightingPipeline? lighting;
         ServiceProvider? provider;
+        BusLockProvider? busLocks;
         IDisposable? telemetrySub;
-
-        lock (_gate)
+        try
         {
-            cooling = _cooling;
-            lighting = _lighting;
-            provider = _provider;
-            telemetrySub = _telemetrySubscription;
-            _cooling = null;
-            _lighting = null;
-            _provider = null;
-            _telemetrySubscription = null;
+            lock (_gate)
+            {
+                cooling = _cooling;
+                lighting = _lighting;
+                provider = _provider;
+                busLocks = _busLocks;
+                telemetrySub = _telemetrySubscription;
+                _cooling = null;
+                _lighting = null;
+                _provider = null;
+                _busLocks = null;
+                _telemetrySubscription = null;
+            }
+        }
+        finally
+        {
+            _lifecycleGate.Release();
         }
 
         try { telemetrySub?.Dispose(); } catch { }
@@ -73,7 +104,8 @@ public sealed class MarinRGBWorker(ILogger<MarinRGBWorker> logger) : BackgroundS
         try { cooling?.Dispose(); } catch { }
         try { lighting?.Dispose(); } catch { }
         try { provider?.Dispose(); } catch { }
-        return base.StopAsync(cancellationToken);
+        try { busLocks?.Dispose(); } catch { }
+        try { _lifecycleGate.Dispose(); } catch { }
     }
 
     private void InitializeEngine()
@@ -102,74 +134,129 @@ public sealed class MarinRGBWorker(ILogger<MarinRGBWorker> logger) : BackgroundS
             eventBus,
             (rec, ex) => logger.LogWarning(ex, "Skipped module {ModuleId} during service activation.", rec.ModuleId));
 
-        _provider = services.BuildServiceProvider();
-        var effects = _provider.GetServices<ILightingEffectPlugin>().SelectMany(p => p.CreateEffects()).ToList();
-        _devicePlugins = _provider.GetServices<IRgbDevicePlugin>().ToList();
-        var telemetry = _provider.GetServices<ITelemetryProvider>().FirstOrDefault();
-        var fans = _provider.GetServices<IFanControlProvider>().FirstOrDefault();
-        var safety = _provider.GetRequiredService<IFanSafetyPolicy>();
+        var provider = services.BuildServiceProvider();
+        var effects = provider.GetServices<ILightingEffectPlugin>().SelectMany(p => p.CreateEffects()).ToList();
+        var plugins = provider.GetServices<IRgbDevicePlugin>().ToList();
+        var telemetry = provider.GetServices<ITelemetryProvider>().FirstOrDefault();
+        var fans = provider.GetServices<IFanControlProvider>().FirstOrDefault();
+        var safety = provider.GetRequiredService<IFanSafetyPolicy>();
 
-        _lighting = new LightingPipeline(busLocks, clock, eventBus, effects);
-        _cooling = new CoolingEngine(telemetry, fans, clock, eventBus, safety);
-        _cooling.Initialize();
+        var lighting = new LightingPipeline(busLocks, clock, eventBus, effects);
+        var cooling = new CoolingEngine(telemetry, fans, clock, eventBus, safety, ownsProviders: false);
+        cooling.Initialize();
 
-        _telemetrySubscription = eventBus.Subscribe<TelemetryUpdatedEvent>(evt => _lighting?.UpdateTelemetry(evt.Snapshot));
+        var sub = eventBus.Subscribe<TelemetryUpdatedEvent>(evt =>
+        {
+            LightingPipeline? lp;
+            lock (_gate) { lp = _lighting; }
+            lp?.UpdateTelemetry(evt.Snapshot);
+        });
+
+        lock (_gate)
+        {
+            if (_stopping)
+            {
+                try { sub.Dispose(); } catch { }
+                try { cooling.Dispose(); } catch { }
+                try { lighting.Dispose(); } catch { }
+                try { provider.Dispose(); } catch { }
+                try { busLocks.Dispose(); } catch { }
+                return;
+            }
+            _busLocks = busLocks;
+            _provider = provider;
+            _devicePlugins = plugins;
+            _lighting = lighting;
+            _cooling = cooling;
+            _telemetrySubscription = sub;
+        }
     }
 
     private void ApplySharedProfileAndDiscover()
     {
-        LightingPipeline? lighting;
-        CoolingEngine? cooling;
-        List<IRgbDevicePlugin> plugins;
+        if (_stopping) return;
 
-        lock (_gate)
+        if (!_lifecycleGate.Wait(TimeSpan.FromSeconds(5)))
         {
-            if (_paused || _lighting is null || _cooling is null) return;
-            lighting = _lighting;
-            cooling = _cooling;
-            plugins = _devicePlugins;
+            return;
         }
 
-        var settings = _store.LoadSettings();
-        var profile = _store.LoadProfile(settings.ActiveProfileName);
-
-        var discovered = new List<IRgbDevice>();
-        foreach (var plugin in plugins)
+        try
         {
-            try { discovered.AddRange(plugin.DiscoverDevices()); }
-            catch (Exception ex) { logger.LogWarning(ex, "Discovery failed for {Module}", plugin.ModuleId); }
-        }
+            LightingPipeline? lighting;
+            CoolingEngine? cooling;
+            List<IRgbDevicePlugin> plugins;
 
-        foreach (var dev in discovered)
-        {
-            if (profile.Devices.TryGetValue(dev.DeviceId, out var cfg))
+            lock (_gate)
             {
-                foreach (var kv in cfg.ModuleSettings)
+                if (_stopping || _paused || _lighting is null || _cooling is null) return;
+                lighting = _lighting;
+                cooling = _cooling;
+                plugins = _devicePlugins;
+            }
+
+            var settings = _store.LoadSettings();
+            var profile = _store.LoadProfile(settings.ActiveProfileName);
+            var flagsConfig = _flags?.Load() ?? new FeatureFlagsConfig();
+            var mutedModules = new HashSet<string>(
+                flagsConfig.Modules.Where(kv => !kv.Value).Select(kv => kv.Key),
+                StringComparer.OrdinalIgnoreCase);
+
+            var discovered = new List<IRgbDevice>();
+            foreach (var plugin in plugins)
+            {
+                if (_stopping) break;
+                if (mutedModules.Contains(plugin.ModuleId)) continue;
+                try { discovered.AddRange(plugin.DiscoverDevices()); }
+                catch (Exception ex) { logger.LogWarning(ex, "Discovery failed for {Module}", plugin.ModuleId); }
+            }
+
+            foreach (var dev in discovered)
+            {
+                if (profile.Devices.TryGetValue(dev.DeviceId, out var cfg))
                 {
-                    dev.UpdateModuleSetting(kv.Key, kv.Value);
+                    foreach (var kv in cfg.ModuleSettings)
+                    {
+                        try
+                        {
+                            dev.UpdateModuleSetting(kv.Key, kv.Value);
+                        }
+                        catch (Exception ex)
+                        {
+                            logger.LogWarning(ex, "Failed to apply module setting '{Key}' on {DeviceId}", kv.Key, dev.DeviceId);
+                        }
+                    }
                 }
             }
-        }
 
-        lock (_gate)
-        {
-            if (_paused)
+            lock (_gate)
             {
-                foreach (var dev in discovered)
+                if (_stopping || _paused || !ReferenceEquals(_lighting, lighting))
                 {
-                    try { dev.Dispose(); } catch { }
+                    foreach (var dev in discovered)
+                    {
+                        try { dev.Dispose(); } catch { }
+                    }
+                    return;
                 }
-                return;
+            }
+
+            lighting.SetTargetFrameRate(settings.TargetFrameRateHz);
+            lighting.ReplaceDevices(discovered, mutedModules);
+            lighting.ApplyProfile(profile);
+
+            var coolingMuted = mutedModules.Contains("libre-hardware-monitor");
+            cooling.SetPollInterval(settings.TelemetryPollIntervalMs);
+            cooling.SetMuted(coolingMuted);
+            if (!coolingMuted)
+            {
+                cooling.ApplyConfigs(profile.FanCurves);
             }
         }
-
-        lighting.SetTargetFrameRate(settings.TargetFrameRateHz);
-        lighting.ReplaceDevices(discovered);
-        lighting.ApplyProfile(profile);
-
-        cooling.SetPollInterval(settings.TelemetryPollIntervalMs);
-        cooling.SetMuted(false);
-        cooling.ApplyConfigs(profile.FanCurves);
+        finally
+        {
+            try { _lifecycleGate.Release(); } catch (ObjectDisposedException) { }
+        }
     }
 
     private void PauseForGui()
@@ -194,10 +281,17 @@ public sealed class MarinRGBWorker(ILogger<MarinRGBWorker> logger) : BackgroundS
     {
         lock (_gate)
         {
+            if (_stopping) return;
             _paused = false;
             logger.LogInformation("Resuming service hardware control from %ProgramData%\\MarinRGB.");
         }
-        ApplySharedProfileAndDiscover();
+
+        // Run discovery off the pipe server loop so the pipe replies immediately without client timeouts.
+        _ = Task.Run(() =>
+        {
+            try { ApplySharedProfileAndDiscover(); }
+            catch (Exception ex) { logger.LogWarning(ex, "Error during background resume discovery."); }
+        });
     }
 
     private async Task RunPipeServerAsync(CancellationToken ct)
@@ -212,30 +306,37 @@ public sealed class MarinRGBWorker(ILogger<MarinRGBWorker> logger) : BackgroundS
             PipeAccessRights.FullControl,
             AccessControlType.Allow));
 
+        var isFirstInstance = true;
+
         while (!ct.IsCancellationRequested)
         {
             try
             {
+                var options = PipeOptions.Asynchronous;
+                if (isFirstInstance)
+                {
+                    options |= PipeOptions.FirstPipeInstance;
+                    isFirstInstance = false;
+                }
+
                 await using var server = NamedPipeServerStreamAcl.Create(
                     ServiceControlClient.PipeName,
                     PipeDirection.InOut,
                     NamedPipeServerStream.MaxAllowedServerInstances,
                     PipeTransmissionMode.Byte,
-                    PipeOptions.Asynchronous,
+                    options,
                     inBufferSize: 1024,
                     outBufferSize: 1024,
                     pipeSecurity);
 
-                await server.WaitForConnectionAsync(ct);
+                await server.WaitForConnectionAsync(ct).ConfigureAwait(false);
 
                 // Bound per-client read/write so a stalled client can never block future PAUSE/RESUME commands.
                 using var ioCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
                 ioCts.CancelAfter(TimeSpan.FromSeconds(2));
 
-                using var reader = new StreamReader(server, Encoding.UTF8, leaveOpen: true);
-                using var writer = new StreamWriter(server, Encoding.UTF8, leaveOpen: true) { AutoFlush = true };
-
-                var cmd = (await reader.ReadLineAsync(ioCts.Token))?.Trim().ToUpperInvariant() ?? string.Empty;
+                var rawCmd = await ReadBoundedLineAsync(server, MaxPipeLineLength, ioCts.Token).ConfigureAwait(false);
+                var cmd = rawCmd.Trim().ToUpperInvariant();
                 var reply = cmd switch
                 {
                     "PAUSE" => ExecuteAndReply(PauseForGui, "PAUSED"),
@@ -244,7 +345,9 @@ public sealed class MarinRGBWorker(ILogger<MarinRGBWorker> logger) : BackgroundS
                     _ => "UNKNOWN"
                 };
 
-                await writer.WriteLineAsync(reply.AsMemory(), ioCts.Token);
+                var replyBytes = Encoding.UTF8.GetBytes(reply + "\n");
+                await server.WriteAsync(replyBytes, ioCts.Token).ConfigureAwait(false);
+                await server.FlushAsync(ioCts.Token).ConfigureAwait(false);
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested)
             {
@@ -257,9 +360,36 @@ public sealed class MarinRGBWorker(ILogger<MarinRGBWorker> logger) : BackgroundS
             catch (Exception ex)
             {
                 logger.LogWarning(ex, "Service control pipe error.");
-                await Task.Delay(500, ct);
+                try
+                {
+                    await Task.Delay(500, ct).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException)
+                {
+                    break;
+                }
             }
         }
+    }
+
+    private static async Task<string> ReadBoundedLineAsync(Stream stream, int maxBytes, CancellationToken ct)
+    {
+        var buffer = new byte[maxBytes];
+        var single = new byte[1];
+        var count = 0;
+
+        while (count < maxBytes)
+        {
+            var read = await stream.ReadAsync(single.AsMemory(0, 1), ct).ConfigureAwait(false);
+            if (read == 0) break;
+            if (single[0] == (byte)'\n') break;
+            if (single[0] != (byte)'\r')
+            {
+                buffer[count++] = single[0];
+            }
+        }
+
+        return Encoding.UTF8.GetString(buffer, 0, count);
     }
 
     private bool IsPaused()

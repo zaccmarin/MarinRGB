@@ -7,6 +7,7 @@
     <Grid.RowDefinitions>
       <RowDefinition Height="Auto" />
       <RowDefinition Height="*" />
+      <RowDefinition Height="Auto" />
     </Grid.RowDefinitions>
 
     <!-- Compact Header Bar -->
@@ -15,7 +16,6 @@
         <Grid.ColumnDefinitions>
           <ColumnDefinition Width="Auto" />
           <ColumnDefinition Width="*" />
-          <ColumnDefinition Width="Auto" />
           <ColumnDefinition Width="Auto" />
           <ColumnDefinition Width="Auto" />
           <ColumnDefinition Width="Auto" />
@@ -32,18 +32,12 @@
                   Visibility="{Binding IsAdvancedMode, Converter={StaticResource BoolToVis}}"
                   VerticalAlignment="Center" Margin="0,0,12,0" />
 
-        <Button Grid.Column="3" Content="Enable fan control"
-                Command="{Binding EnableHighPriorityAndRelaunchCommand}"
-                Visibility="{Binding NeedsElevation, Converter={StaticResource BoolToVis}}"
-                Style="{StaticResource CompactAccentButton}"
-                VerticalAlignment="Center" Margin="0,0,8,0" />
-
-        <Button Grid.Column="4" Content="Reset all to BIOS" Style="{StaticResource CompactButton}"
+        <Button Grid.Column="3" Content="Reset all to BIOS" Style="{StaticResource CompactButton}"
                 Command="{Binding RestoreAllToBiosAutoCommand}"
                 ToolTip="Restore all fan headers to motherboard BIOS automatic control"
                 VerticalAlignment="Center" Margin="0,0,8,0" />
 
-        <Button Grid.Column="5" Command="{Binding ToggleAdvancedModeCommand}" VerticalAlignment="Center">
+        <Button Grid.Column="4" Command="{Binding ToggleAdvancedModeCommand}" VerticalAlignment="Center">
           <Button.Style>
             <Style TargetType="Button" BasedOn="{StaticResource CompactButton}">
               <Style.Triggers>
@@ -81,12 +75,13 @@
             <TextBlock Grid.Column="0" Text="{Binding StatusBanner}" Style="{StaticResource FaultText}"
                        TextWrapping="Wrap" VerticalAlignment="Center" Margin="0,0,14,0" />
             <Button Grid.Column="1" Content="Enable High Priority" Style="{StaticResource CompactAccentButton}"
+                    IsEnabled="{Binding IsBusy, Converter={StaticResource InverseBool}}"
                     Command="{Binding EnableHighPriorityAndRelaunchCommand}"
                     Visibility="{Binding NeedsElevation, Converter={StaticResource BoolToVis}}"
                     VerticalAlignment="Center" />
             <Button Grid.Column="1" Content="Install PawnIO" Style="{StaticResource CompactAccentButton}"
                     Command="{Binding InstallPawnIoCommand}"
-                    Visibility="{Binding NeedsElevation, Converter={StaticResource BoolToVis}, ConverterParameter=invert}"
+                    Visibility="{Binding NeedsPawnIoInstall, Converter={StaticResource BoolToVis}}"
                     VerticalAlignment="Center" />
           </Grid>
         </Border>
@@ -257,6 +252,13 @@
           </Border>
         </Grid>
 
+        <!-- Empty State when no spinning fan headers are visible -->
+        <Border Style="{StaticResource SurfaceCard}" Padding="16,12"
+                Visibility="{Binding HasVisibleHeaders, Converter={StaticResource BoolToVis}, ConverterParameter=invert}">
+          <TextBlock Text="No active spinning fan headers detected yet. Switch to Advanced Mode and enable 'Show 0 RPM headers' to inspect idle headers."
+                     Style="{StaticResource SecondaryText}" TextWrapping="Wrap" />
+        </Border>
+
         <!-- Active Fan Speeds Strip (aligned without wrapping) -->
         <StackPanel Visibility="{Binding HasVisibleHeaders, Converter={StaticResource BoolToVis}}">
           <TextBlock Text="Active fan speeds" Style="{StaticResource SectionLabelText}" Margin="0,0,0,8" />
@@ -341,7 +343,9 @@
                 <TextBlock Text="GPU" Style="{StaticResource MutedText}" FontWeight="SemiBold" />
                 <TextBlock Text="{Binding GpuTempText}" Style="{StaticResource MonoHeroText}" Foreground="{StaticResource CoolCyanBrush}" />
                 <StackPanel Orientation="Horizontal">
-                  <TextBlock Text="{Binding GpuHotspotText}" Style="{StaticResource TabularMutedText}" Margin="0,0,8,0" />
+                  <TextBlock Text="{Binding GpuHotspotText}" Style="{StaticResource TabularMutedText}"
+                             Visibility="{Binding GpuHotspotText, Converter={StaticResource NotEmptyToVis}}"
+                             Margin="0,0,8,0" />
                   <TextBlock Text="{Binding GpuLoadText}" Style="{StaticResource TabularMutedText}" />
                 </StackPanel>
               </StackPanel>
@@ -376,11 +380,12 @@
             </Grid.ColumnDefinitions>
             <TextBlock Grid.Column="0" Text="{Binding StatusBanner}" Style="{StaticResource FaultText}" TextWrapping="Wrap" Margin="0,0,14,0" />
             <Button Grid.Column="1" Content="Enable High Priority" Style="{StaticResource CompactAccentButton}"
+                    IsEnabled="{Binding IsBusy, Converter={StaticResource InverseBool}}"
                     Command="{Binding EnableHighPriorityAndRelaunchCommand}"
                     Visibility="{Binding NeedsElevation, Converter={StaticResource BoolToVis}}" />
             <Button Grid.Column="1" Content="Install PawnIO" Style="{StaticResource CompactAccentButton}"
                     Command="{Binding InstallPawnIoCommand}"
-                    Visibility="{Binding NeedsElevation, Converter={StaticResource BoolToVis}, ConverterParameter=invert}" />
+                    Visibility="{Binding NeedsPawnIoInstall, Converter={StaticResource BoolToVis}}" />
           </Grid>
         </Border>
       </StackPanel>
@@ -444,16 +449,20 @@
                       </Grid.ColumnDefinitions>
 
                       <StackPanel Grid.Column="0" Margin="0,0,8,0">
-                        <StackPanel Orientation="Horizontal" Margin="0,0,0,3">
-                          <TextBlock Text="{Binding DisplayName}" FontWeight="SemiBold" FontSize="13.5" Margin="0,0,6,0" />
-                          <TextBlock Text="{Binding ModeBadge}" Style="{StaticResource MonoSmallText}" Foreground="{StaticResource AccentTextBrush}" />
-                        </StackPanel>
+                        <Grid Margin="0,0,0,3">
+                          <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                          </Grid.ColumnDefinitions>
+                          <TextBlock Grid.Column="0" Text="{Binding DisplayName}" FontWeight="SemiBold" FontSize="13.5" TextTrimming="CharacterEllipsis" Margin="0,0,6,0" />
+                          <TextBlock Grid.Column="1" Text="{Binding ModeBadge}" Style="{StaticResource MonoSmallText}" Foreground="{StaticResource AccentTextBrush}" VerticalAlignment="Center" />
+                        </Grid>
                         <TextBlock Text="{Binding CurrentRpm, StringFormat={}{0:N0} RPM}" Style="{StaticResource MonoValueText}" FontWeight="SemiBold" Margin="0,0,0,2" />
                         <TextBlock Text="{Binding SourceReadout}" Style="{StaticResource TabularMutedText}" TextTrimming="CharacterEllipsis" />
                       </StackPanel>
 
                       <StackPanel Grid.Column="1" VerticalAlignment="Center" HorizontalAlignment="Right">
-                        <controls:RadialGaugeControl Width="46" Height="46"
+                        <controls:RadialGaugeControl Width="50" Height="50"
                                                      DutyPercent="{Binding DisplayedDutyPercent}"
                                                      TempC="{Binding SourceTempC}"
                                                      Margin="0,0,0,4" />
@@ -562,7 +571,7 @@
                                          TargetDuty="{Binding EditorTargetDuty}"
                                          SafetyFloor="{Binding EditorSafetyFloor}"
                                          AutomationProperties.Name="Fan Curve Graph" />
-                <TextBlock Text="Drag points · Double-click to add · Right-click or Delete to remove · [ / ] and arrows nudge"
+                <TextBlock Text="Drag points · Double-click or Insert to add · Right-click or Delete to remove · [ / ] select · Arrows / PgUp / PgDn nudge"
                            Style="{StaticResource MutedText}" Margin="0,6,0,0" />
               </StackPanel>
 
@@ -623,7 +632,7 @@
                     <TextBlock Text="Min speed (%)" Style="{StaticResource MutedText}" FontWeight="SemiBold" Margin="0,0,4,0" />
                     <controls:HelpHint Title="Minimum safety speed"
                                        Summary="Lowest duty percentage permitted on this header."
-                                       Tip="Keep CPU fans at 25%+ and pumps at 35%+." />
+                                       Tip="CPU headers enforce at least 20% and pumps enforce at least 40%." />
                   </StackPanel>
                   <TextBox Text="{Binding EditorSafetyFloor, UpdateSourceTrigger=LostFocus, StringFormat=0.##}"
                            Style="{StaticResource MonoTextBox}"
@@ -635,5 +644,15 @@
         </ScrollViewer>
       </Grid>
     </Grid>
+
+    <!-- Sticky Bottom Status Notice -->
+    <Border Grid.Row="2"
+            Background="{StaticResource PanelBrush}"
+            BorderBrush="{StaticResource BorderStrongBrush}"
+            BorderThickness="{StaticResource HairlineTop}"
+            Padding="18,8"
+            Visibility="{Binding PresetStatusNotice, Converter={StaticResource NotEmptyToVis}}">
+      <TextBlock Text="{Binding PresetStatusNotice}" Style="{StaticResource SecondaryText}" TextTrimming="CharacterEllipsis" />
+    </Border>
   </Grid>
 </UserControl>

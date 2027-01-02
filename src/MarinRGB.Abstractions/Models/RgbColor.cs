@@ -55,7 +55,7 @@ public readonly record struct RgbColor(byte R, byte G, byte B)
 
     public RgbColor Scale(double brightness)
     {
-        var factor = Math.Clamp(brightness, 0.0, 1.0);
+        var factor = double.IsFinite(brightness) ? Math.Clamp(brightness, 0.0, 1.0) : 0.0;
         return new RgbColor(
             (byte)Math.Round(R * factor),
             (byte)Math.Round(G * factor),
@@ -64,7 +64,7 @@ public readonly record struct RgbColor(byte R, byte G, byte B)
 
     public static RgbColor Lerp(RgbColor a, RgbColor b, double t)
     {
-        var clamped = Math.Clamp(t, 0.0, 1.0);
+        var clamped = double.IsFinite(t) ? Math.Clamp(t, 0.0, 1.0) : 0.0;
         return new RgbColor(
             (byte)Math.Round(a.R + (b.R - a.R) * clamped),
             (byte)Math.Round(a.G + (b.G - a.G) * clamped),
@@ -76,9 +76,9 @@ public readonly record struct RgbColor(byte R, byte G, byte B)
     /// </summary>
     public static RgbColor FromHsv(double h, double s, double v)
     {
-        h = ((h % 360.0) + 360.0) % 360.0;
-        s = Math.Clamp(s, 0.0, 1.0);
-        v = Math.Clamp(v, 0.0, 1.0);
+        h = double.IsFinite(h) ? ((h % 360.0) + 360.0) % 360.0 : 0.0;
+        s = double.IsFinite(s) ? Math.Clamp(s, 0.0, 1.0) : 0.0;
+        v = double.IsFinite(v) ? Math.Clamp(v, 0.0, 1.0) : 0.0;
 
         var c = v * s;
         var x = c * (1.0 - Math.Abs((h / 60.0) % 2.0 - 1.0));

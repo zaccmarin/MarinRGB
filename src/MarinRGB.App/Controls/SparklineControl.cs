@@ -68,6 +68,7 @@ public sealed class SparklineControl : FrameworkElement
 
     public SparklineControl()
     {
+        ClipToBounds = true;
         Loaded += (_, _) => CacheResources();
     }
 
@@ -114,8 +115,8 @@ public sealed class SparklineControl : FrameworkElement
             return;
         }
 
-        var min = Minimum;
-        var max = Math.Max(min + 1.0, Maximum);
+        var min = double.IsFinite(Minimum) ? Minimum : 0.0;
+        var max = double.IsFinite(Maximum) ? Math.Max(min + 1.0, Maximum) : Math.Max(min + 1.0, 100.0);
         var pen = GetStrokePen(Stroke ?? _defaultStroke);
 
         var lineGeom = new StreamGeometry();
@@ -125,10 +126,13 @@ public sealed class SparklineControl : FrameworkElement
         using (var actx = areaGeom.Open())
         {
             var lastIdx = values.Count - 1;
+            var lastFinite = min;
             for (var i = 0; i < values.Count; i++)
             {
+                var sample = double.IsFinite(values[i]) ? values[i] : lastFinite;
+                lastFinite = sample;
                 var x = (i / (double)lastIdx) * w;
-                var norm = Math.Clamp((values[i] - min) / (max - min), 0.0, 1.0);
+                var norm = Math.Clamp((sample - min) / (max - min), 0.0, 1.0);
                 var y = h - 2 - norm * (h - 6);
                 var pt = new Point(x, y);
 

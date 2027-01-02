@@ -17,6 +17,7 @@ namespace MarinRGB.App.Bootstrap;
 public sealed class CompositionResult
 {
     public required ServiceProvider Services { get; init; }
+    public required BusLockProvider BusLocks { get; init; }
     public required IReadOnlyList<ModuleLoadRecord> LoadRecords { get; init; }
     public required LightingPipeline LightingPipeline { get; init; }
     public required CoolingEngine CoolingEngine { get; init; }
@@ -78,11 +79,12 @@ public static class ModuleBootstrapper
         var safetyPolicy = provider.GetRequiredService<IFanSafetyPolicy>();
 
         var pipeline = new LightingPipeline(busLocks, clock, eventBus, effects);
-        var cooling = new CoolingEngine(telemetryProvider, fanProvider, clock, eventBus, safetyPolicy);
+        var cooling = new CoolingEngine(telemetryProvider, fanProvider, clock, eventBus, safetyPolicy, ownsProviders: false);
 
         return new CompositionResult
         {
             Services = provider,
+            BusLocks = busLocks,
             LoadRecords = finalRecords,
             LightingPipeline = pipeline,
             CoolingEngine = cooling,

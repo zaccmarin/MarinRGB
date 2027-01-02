@@ -12,7 +12,6 @@ namespace MarinRGB.App.ViewModels;
 
 public sealed partial class FanHeaderRowViewModel : ObservableObject
 {
-    private readonly List<double> _rpmHistory = new();
     private bool _suppressEnabledEvent;
 
     public string ControlId { get; }
@@ -29,7 +28,6 @@ public sealed partial class FanHeaderRowViewModel : ObservableObject
     [ObservableProperty] private FanControlMode _mode = FanControlMode.Curve;
     [ObservableProperty] private bool _isBiosAuto;
     [ObservableProperty] private bool _isSelected;
-    [ObservableProperty] private IReadOnlyList<double> _sparkline = Array.Empty<double>();
 
     public string ModeBadge => Mode switch
     {
@@ -77,9 +75,6 @@ public sealed partial class FanHeaderRowViewModel : ObservableObject
     public void PushRpmSample(int rpm)
     {
         CurrentRpm = rpm;
-        _rpmHistory.Add(rpm);
-        if (_rpmHistory.Count > 45) _rpmHistory.RemoveAt(0);
-        Sparkline = _rpmHistory.ToArray();
     }
 }
 
@@ -107,6 +102,8 @@ public sealed partial class CoolingViewModel : ObservableObject
 
     [ObservableProperty] private bool _isAvailable;
     [ObservableProperty] private bool _needsElevation;
+    [ObservableProperty] private bool _needsPawnIoInstall;
+    [ObservableProperty] private bool _isBusy;
     [ObservableProperty] private string _statusBanner = string.Empty;
     [ObservableProperty] private bool _showUnusedHeaders;
     [ObservableProperty] private bool _hasVisibleHeaders;
@@ -200,6 +197,7 @@ public sealed partial class CoolingViewModel : ObservableObject
     public void UpdateTelemetry(TelemetrySnapshot snap)
     {
         IsAvailable = _comp.CoolingEngine.IsFanControlAvailable;
+        NeedsPawnIoInstall = !IsAvailable && !NeedsElevation && _comp.CoolingEngine.FanFailureKind == DeviceFailureKind.MissingSdk;
         StatusBanner = IsAvailable ? string.Empty : _comp.CoolingEngine.FanStatusMessage ?? "Fan control is currently unavailable.";
 
         if (!snap.IsAvailable) return;
@@ -326,12 +324,10 @@ public sealed partial class CoolingViewModel : ObservableObject
 
         if (SelectedHeader is null)
         {
-            var initial = VisibleHeaders.FirstOrDefault() ?? Headers.FirstOrDefault();
+            var initial = VisibleHeaders.FirstOrDefault();
             if (initial is not null)
             {
                 SelectedHeader = initial;
-                UpdateSelectedFlags();
-                LoadSelectedIntoEditor();
             }
         }
 
@@ -573,6 +569,14 @@ public sealed partial class CoolingViewModel : ObservableObject
     [RelayCommand]
     private void RestoreAllToBiosAuto()
     {
+        var confirm = System.Windows.MessageBox.Show(
+            "Restore all fan headers to your motherboard's BIOS automatic control?\n\nYour custom fan curves will be switched to BIOS Auto.",
+            "Reset All Fans to BIOS",
+            System.Windows.MessageBoxButton.YesNo,
+            System.Windows.MessageBoxImage.Warning,
+            System.Windows.MessageBoxResult.No);
+        if (confirm != System.Windows.MessageBoxResult.Yes) return;
+
         foreach (var cfg in _profile.FanCurves.Values)
         {
             cfg.Mode = FanControlMode.BiosAuto;
@@ -604,22 +608,40 @@ public sealed partial class CoolingViewModel : ObservableObject
     private async Task EnableHighPriorityAndRelaunchAsync()
     {
         var exe = Environment.ProcessPath;
-        if (string.IsNullOrEmpty(exe)) return;
+        if (string.IsNullOrEmpty(exe) || IsBusy) return;
 
-        var (ok, launched, msg) = await Task.Run(() =>
+        IsBusy = true;
+        try
         {
-            var enabled = _comp.StartupManager.SetHighPriority(true, exe, alsoEnableAutoStart: true, out var m);
-            var didLaunch = enabled && _comp.StartupManager.TryLaunchViaHighPriorityTask(exe);
-            return (enabled, didLaunch, m);
-        });
+            var (ok, msg) = await Task.Run(() =>
+            {
+                var enabled = _comp.StartupManager.SetHighPriority(true, exe, alsoEnableAutoStart: true, out var m);
+                return (enabled, m);
+            });
 
-        if (ok && launched)
-        {
-            System.Windows.Application.Current.Shutdown();
-            return;
+            if (!ok)
+            {
+                StatusBanner = msg;
+                return;
+            }
+
+            // Release the single-instance mutex BEFORE launching the elevated task so the new instance
+            // acquires ownership cleanly instead of colliding with this exiting process.
+            (System.Windows.Application.Current as App)?.ReleaseSingleInstanceForHandoff();
+
+            var launched = await Task.Run(() => _comp.StartupManager.TryLaunchViaHighPriorityTask(exe));
+            if (launched)
+            {
+                System.Windows.Application.Current.Shutdown();
+                return;
+            }
+
+            StatusBanner = "High Priority task created, but automatic relaunch failed. Close and reopen MarinRGB to enable fan control.";
         }
-
-        StatusBanner = msg;
+        finally
+        {
+            IsBusy = false;
+        }
     }
 
     [RelayCommand]
@@ -629,6 +651,7 @@ public sealed partial class CoolingViewModel : ObservableObject
         {
             var exe = Environment.ProcessPath;
             if (string.IsNullOrEmpty(exe)) return;
+            (System.Windows.Application.Current as App)?.ReleaseSingleInstanceForHandoff();
             Process.Start(new ProcessStartInfo(exe) { UseShellExecute = true, Verb = "runas" });
             System.Windows.Application.Current.Shutdown();
         }
@@ -679,11 +702,101 @@ public sealed partial class CoolingViewModel : ObservableObject
         }
     }
 
-    partial void OnEditorFixedDutyChanged(double value) => UpdateNumeric(c => c.FixedDutyPercent = value);
-    partial void OnEditorHysteresisChanged(double value) => UpdateNumeric(c => c.HysteresisC = value);
-    partial void OnEditorStepUpChanged(double value) => UpdateNumeric(c => c.StepUpPercentPerSec = value);
-    partial void OnEditorStepDownChanged(double value) => UpdateNumeric(c => c.StepDownPercentPerSec = value);
-    partial void OnEditorSafetyFloorChanged(double value) => UpdateNumeric(c => c.MinSafetyFloorPercent = value);
+    partial void OnEditorFixedDutyChanged(double value)
+    {
+        if (_loadingEditor) return;
+        var clamped = double.IsFinite(value) ? Math.Clamp(value, 0.0, 100.0) : 50.0;
+        if (Math.Abs(clamped - value) > 1e-6)
+        {
+            EditorFixedDuty = clamped;
+            return;
+        }
+        UpdateNumeric(c => c.FixedDutyPercent = clamped);
+    }
+
+    partial void OnEditorHysteresisChanged(double value)
+    {
+        if (_loadingEditor) return;
+        var clamped = double.IsFinite(value) ? Math.Clamp(value, 0.0, 15.0) : 2.0;
+        if (Math.Abs(clamped - value) > 1e-6)
+        {
+            EditorHysteresis = clamped;
+            return;
+        }
+        UpdateNumeric(c => c.HysteresisC = clamped);
+    }
+
+    partial void OnEditorStepUpChanged(double value)
+    {
+        if (_loadingEditor) return;
+        var clamped = double.IsFinite(value) ? Math.Clamp(value, 1.0, 100.0) : 8.0;
+        if (Math.Abs(clamped - value) > 1e-6)
+        {
+            EditorStepUp = clamped;
+            return;
+        }
+        UpdateNumeric(c => c.StepUpPercentPerSec = clamped);
+    }
+
+    partial void OnEditorStepDownChanged(double value)
+    {
+        if (_loadingEditor) return;
+        var clamped = double.IsFinite(value) ? Math.Clamp(value, 1.0, 100.0) : 4.0;
+        if (Math.Abs(clamped - value) > 1e-6)
+        {
+            EditorStepDown = clamped;
+            return;
+        }
+        UpdateNumeric(c => c.StepDownPercentPerSec = clamped);
+    }
+
+    partial void OnEditorSafetyFloorChanged(double value)
+    {
+        if (_loadingEditor) return;
+        var minAllowed = 0.0;
+        if (SelectedHeader is not null)
+        {
+            if (_recommendedFloors.TryGetValue(SelectedHeader.ControlId, out var rec) && double.IsFinite(rec))
+            {
+                minAllowed = Math.Clamp(rec, 0.0, 100.0);
+            }
+            if (DefaultFanSafetyPolicy.IsPumpHeader(SelectedHeader.HardwareName) ||
+                DefaultFanSafetyPolicy.IsPumpHeader(SelectedHeader.DisplayName))
+            {
+                minAllowed = Math.Max(minAllowed, DefaultFanSafetyPolicy.PumpHardFloorPercent);
+            }
+            else if (DefaultFanSafetyPolicy.IsCpuHeader(SelectedHeader.HardwareName) ||
+                     DefaultFanSafetyPolicy.IsCpuHeader(SelectedHeader.DisplayName))
+            {
+                minAllowed = Math.Max(minAllowed, DefaultFanSafetyPolicy.CpuHardFloorPercent);
+            }
+        }
+
+        var clamped = double.IsFinite(value) ? Math.Clamp(value, minAllowed, 100.0) : Math.Max(20.0, minAllowed);
+        if (Math.Abs(clamped - value) > 1e-6)
+        {
+            EditorSafetyFloor = clamped;
+            return;
+        }
+
+        UpdateNumeric(c =>
+        {
+            c.MinSafetyFloorPercent = clamped;
+            var lifted = false;
+            for (var i = 0; i < EditorPoints.Count; i++)
+            {
+                if (EditorPoints[i].DutyPercent < clamped)
+                {
+                    EditorPoints[i] = new CurvePoint(EditorPoints[i].TempC, clamped);
+                    lifted = true;
+                }
+            }
+            if (lifted)
+            {
+                c.Points = EditorPoints.OrderBy(p => p.TempC).ToList();
+            }
+        });
+    }
 
     private void UpdateNumeric(Action<FanCurveConfig> mutator)
     {
